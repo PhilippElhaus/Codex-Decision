@@ -228,10 +228,39 @@ function extensionFixture(setup, bootstrap, globalState, options = {}) {
     },
   };
   const integration = activateIntegration(vscode, context, { ...setup.options, ready: bootstrap,
-    dataDirectory: () => setup.options.dataDirectory, ...options });
+    dataDirectory: () => setup.options.dataDirectory, checkTrust: async () => "trusted", ...options });
   return { integration, commands, notifications, log, executed, listeners, settings, vscode,
     dispose() { for (const entry of context.subscriptions.reverse()) entry.dispose(); } };
 }
+
+test("a verified UI patch reports modified hook trust and preserves panel repair until reviewed", async () => {
+  const setup = fixture(["unpatched", "applied", "ready", "ready", "ready", "ready", "ready"]);
+  let trust = "modified";
+  const extension = extensionFixture(setup, Promise.resolve({ status: "ready" }), undefined,
+    { checkTrust: async () => trust, retryDelaysMs: [5] });
+  try {
+    const repaired = await extension.integration.inspect(true, false);
+    assert.equal(repaired.status, "hook-review");
+    assert.equal(repaired.patchStatus, "ready");
+    assert.equal(repaired.hookTrust, "modified");
+    assert.deepEqual(extension.executed, ["codexDecision.showLatestDecision"]);
+    assert.match(extension.notifications[0][0], /Reload VS Code.*modified.*\/hooks/);
+    assert.deepEqual(extension.notifications[0].slice(1), ["Reload Window"]);
+    const checked = await extension.commands.get("codexDecision.checkIntegration")();
+    assert.equal(checked.status, "hook-review");
+    assert.equal(extension.notifications.length, 2);
+    await extension.integration.inspect(true, false);
+    assert.equal(extension.notifications.length, 2);
+    assert.doesNotMatch(extension.log.join("\n"), /integration ready|retry the temporary/i);
+    assert.deepEqual(setup.actions(), ["status", "apply", "status", "status", "status"]);
+    trust = "trusted";
+    assert.equal((await extension.commands.get("codexDecision.checkIntegration")()).status, "ready");
+    assert.match(extension.notifications.at(-1)[0], /UI patch is verified.*PostToolUse is trusted and enabled/);
+    trust = "unavailable";
+    assert.equal((await extension.commands.get("codexDecision.checkIntegration")()).status, "hook-review");
+    assert.match(extension.notifications.at(-1)[0], /could not verify PostToolUse/);
+  } finally { extension.dispose(); }
+});
 
 test("activation waits for bundled plugin installation and restores the panel through a public command", async () => {
   const setup = fixture(["unpatched", "applied", "ready", "ready"]);

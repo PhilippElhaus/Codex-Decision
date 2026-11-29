@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { ensureIntegratedInstall, remoteDataKey } = require("../../vscode-control/integrated-install");
+const { ensureIntegratedInstall, inspectHookTrust, remoteDataKey } = require("../../vscode-control/integrated-install");
 
 async function fixture(operation) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "decision-integrated-test-"));
@@ -30,12 +30,49 @@ function vscodeStub(root, wsl = true) {
 const installed = { status: "ready", dataDirectory: "/home/alex/.codex/plugins/data/codex-decision-personal",
   decisionctl: "/home/alex/.codex/plugins/cache/personal/codex-decision/1.0.0/hooks/bin/linux-x86_64/decisionctl" };
 
+test("trust inspection uses the selected workspace, runtime, registration, and explicit CLI override", async () => {
+  const vscode = { window: {}, workspace: { workspaceFolders: [{ uri: { fsPath: "D:\\work" } }],
+    getConfiguration: () => ({ get: () => undefined }) } };
+  const pluginId = "codex-decision@personal";
+  const installation = { ...installed, pluginId, codex: "/extensions/host/bin/linux-x86_64/codex",
+    convert: async folder => { assert.equal(folder, "D:\\work"); return "/mnt/d/work"; } };
+  let selectedCli = installation.codex;
+  let calls = 0;
+  installation.execute = async (binary, args, limits) => {
+    calls++;
+    assert.equal(binary, installed.decisionctl);
+    assert.deepEqual(args, ["check-hook-trust", "--codex", selectedCli, "--cwd", "/mnt/d/work",
+      "--plugin-id", pluginId, "--json"]);
+    assert.ok(limits.timeout > 30_000);
+    return { stdout: JSON.stringify({ status: "modified", pluginId }) };
+  };
+  assert.equal(await inspectHookTrust(vscode, installation), "modified");
+  selectedCli = "codex-vscode-history";
+  vscode.workspace.getConfiguration = section => ({ get: key => {
+    assert.equal(section, "chatgpt"); assert.equal(key, "cliExecutable"); return selectedCli;
+  } });
+  assert.equal(await inspectHookTrust(vscode, installation), "modified");
+  vscode.workspace.workspaceFolders.push({ uri: { fsPath: "D:\\other" } });
+  assert.equal(await inspectHookTrust(vscode, installation), "unavailable");
+  vscode.window.activeTextEditor = { document: { uri: {} } };
+  vscode.workspace.getWorkspaceFolder = () => vscode.workspace.workspaceFolders[0];
+  assert.equal(await inspectHookTrust(vscode, installation), "modified");
+  assert.equal(calls, 3);
+  for (const stdout of ["malformed", JSON.stringify({ status: "trusted", pluginId: "codex-decision@other" })]) {
+    installation.execute = async () => ({ stdout });
+    assert.equal(await inspectHookTrust(vscode, installation), "unavailable");
+  }
+  installation.execute = async () => { throw new Error("private diagnostic"); };
+  assert.equal(await inspectHookTrust(vscode, installation), "unavailable");
+});
+
 test("integrated install discovers storage only when the setting is blank", async () => fixture(async (root) => {
   const vscode = vscodeStub(root);
   const calls = [];
   const run = async (...args) => { calls.push(args); return { stdout: JSON.stringify(installed) }; };
   const result = await ensureIntegratedInstall(vscode, { extensionPath: root }, { platform: "linux", run });
   assert.equal(result.status, "ready");
+  assert.equal(result.codex, calls[0][1][calls[0][1].indexOf("--codex") + 1]);
   assert.deepEqual(vscode.updates, [["dataDirectory", installed.dataDirectory, 1]]);
   assert.equal(calls[0][0], path.join(root, "plugin", "hooks", "bin", "linux-x86_64", "decisionctl"));
   assert.equal(calls[0][1][0], "install");
@@ -63,6 +100,7 @@ test("Windows bootstrap selects the configured WSL distribution and passes each 
   assert.equal(result.dataDirectory, configured);
   assert.ok(calls.every(({ binary, args }) => binary === "wsl.exe" && args[0] === "-d" && args[1] === "Ubuntu-24.04"));
   const install = calls.find(({ args }) => args[4] === "install");
+  assert.equal(result.codex, install.args[install.args.indexOf("--codex") + 1]);
   assert.deepEqual(install.args.slice(-2), ["--data-directory", installed.dataDirectory]);
   assert.deepEqual(vscode.updates, []);
 }));
@@ -106,6 +144,7 @@ test("native Windows installs without probing WSL even when a distribution is in
   });
   assert.equal(result.backend, "native");
   assert.equal(result.distro, null);
+  assert.equal(result.codex, input.codex);
   assert.equal(input.payload, path.join(root, "plugin"));
   assert.equal(input.codex, path.join(root, "Codex host with spaces", "bin", "windows-x86_64", "codex.exe"));
   assert.deepEqual(vscode.updates, [["dataDirectory", native.dataDirectory, 1]]);

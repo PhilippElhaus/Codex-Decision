@@ -3,6 +3,61 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn trust_check_queries_selected_launcher_and_reports_review_separately_from_errors() {
+    let temp = match std::env::var_os("CODEX_DECISION_TEST_EXECUTABLE_TMP_ROOT") {
+        Some(root) => tempfile::tempdir_in(root),
+        None => tempfile::tempdir(),
+    }
+    .unwrap();
+    let launcher = temp.path().join(if cfg!(windows) {
+        "selected codex.cmd"
+    } else {
+        "selected codex"
+    });
+    let id = "codex-decision@fixture";
+    let reply = json!({"id":2,"result":{"data":[{"hooks":[{
+        "pluginId":id,"source":"plugin","eventName":"postToolUse","handlerType":"command",
+        "enabled":true,"trustStatus":"modified"
+    }]}]}});
+    #[cfg(windows)]
+    fs::write(
+        &launcher,
+        format!("@echo off\r\nset /p request=\r\necho {reply}\r\n"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(
+            &launcher,
+            format!("#!/bin/sh\nread -r request\nprintf '%s\\n' '{reply}'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_decisionctl"));
+    command
+        .args(["check-hook-trust", "--cwd"])
+        .arg(temp.path())
+        .args(["--plugin-id", id, "--codex"])
+        .arg(&launcher)
+        .env("PATH", temp.path());
+    let manual = command.output().unwrap();
+    assert!(!manual.status.success());
+    assert!(String::from_utf8_lossy(&manual.stderr).contains("PostToolUse is modified"));
+    let report = command.arg("--json").output().unwrap();
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&report.stdout).unwrap(),
+        json!({"pluginId":id,"status":"modified"})
+    );
+}
+
+#[test]
 fn key_cli_defaults_to_openai_and_preserves_the_typesafe_key() {
     use std::io::Write;
     use std::process::Stdio;

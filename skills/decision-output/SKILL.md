@@ -15,7 +15,7 @@ Identify the installed plugin, selected Codex runtime, plugin data directory, an
 
 - Click **decision** to change the selected thread's enabled flag. Shared settings control Monitor/Filter mode, relevance cutoff, provider, and retention.
 - Configure the connection through **Connect Decision** or **Codex settings → Decision**. Never ask for a key in chat or print a saved credential.
-- Review changed hooks in `/hooks` when Codex requests trust. API reachability does not establish hook activity or trust. The integrated installer preserves Codex's trust database.
+- Check hook trust with the Codex executable and working directory that the affected window uses. Windows and Remote WSL keep separate trust records. If the hook shows `modified` or requests approval, ask the user to review **Codex Decision → PostToolUse** in `/hooks`. After approval, start a new local thread and check for fresh hook activity. The integrated installer preserves Codex's trust database.
 - Run **Decision: Check Integration (May Install Hook)** to verify the UI patch. Run **Decision: Repair Integration** to apply the verified patch or reopen the panel. Unknown or modified Codex builds require a reviewed patch profile. Do not bypass asset verification.
 - Clear a mismatched `codexDecision.dataDirectory` override before repairing automatic discovery. Preserve each runtime's data and credentials.
 - Preserve active plugin caches and patch recovery files. Existing threads can retain recorded hook paths. Do not delete a settings lock until its owner has stopped.

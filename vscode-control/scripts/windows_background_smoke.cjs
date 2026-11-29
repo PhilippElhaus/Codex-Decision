@@ -87,6 +87,13 @@ async function main() {
     assert.equal(registrations[0].enabled, true);
     assert.equal(registrations[0].version, version);
     result.checks.push("actual native Codex installs the exact packaged payload once; restart and concurrent checks preserve every cached byte and timestamp");
+    const trust = await run(first.decisionctl,
+      ["check-hook-trust", "--cwd", taskRoot, "--codex", codex, "--plugin-id", first.pluginId, "--json"],
+      { timeout: 40_000, maxBuffer: 8192, windowsHide: true });
+    const hookReview = JSON.parse(trust.stdout);
+    assert.equal(hookReview.pluginId, first.pluginId);
+    assert.equal(hookReview.status, "untrusted");
+    result.checks.push("the bundled Codex app-server reports the freshly installed PostToolUse hook awaiting its first review");
     await assert.rejects(fs.access(path.join(first.dataDirectory, ".env")), { code: "ENOENT" });
 
     const session = "background-native-thread";

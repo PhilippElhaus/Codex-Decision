@@ -6,6 +6,7 @@ const os = require("node:os");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { wslLocation } = require("./private-paths");
+const { inspectHookTrust } = require("./integrated-install");
 const runFile = promisify(execFile);
 const { version: CONTROL_VERSION, codexDecisionHookVersion: HOOK_VERSION } = require("./package.json");
 const PANEL_VERSION_KEY = "codexDecision.integration.panelControlVersion";
@@ -233,7 +234,7 @@ const SAFE_FAILURES = [
 
 function activateIntegration(vscode, context, { dataDirectory, ready = Promise.resolve(),
   platform = process.platform, localAppData = process.env.LOCALAPPDATA, run = runFile, io = fs,
-  retryDelaysMs = [2000, 5000, 15000] } = {}) {
+  checkTrust = inspectHookTrust, retryDelaysMs = [2000, 5000, 15000] } = {}) {
   if (!vscode.extensions?.getExtension || !context.extensionUri?.fsPath) return null;
   const output = vscode.window.createOutputChannel("Decision Integration");
   const report = (line) => { try { output.appendLine(line); } catch {} };
@@ -289,10 +290,14 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           localAppData, repair, platform, run, io,
         });
         if (disposed || result.status === "unsupported-platform") return result;
-        report(`Codex ${result.version}: Decision integration ${result.status}${result.changed ? ` (${result.action})` : ""}.`);
+        const hookTrust = await checkTrust(vscode, installation);
+        if (disposed) return;
+        const trustNotice = hookTrust === "trusted" ? "Decision PostToolUse is trusted and enabled."
+          : hookTrust === "unavailable" ? "Decision could not verify PostToolUse for this workspace. Open /hooks in this Codex window to check its status."
+          : `Decision PostToolUse is ${hookTrust}. Open /hooks in this Codex window to review, trust, and enable the hook, then start a new thread.`;
+        report(`Codex ${result.version}: Decision UI patch ${result.status}${result.changed ? ` (${result.action})` : ""}. ${trustNotice}`);
         clearTimeout(retryTimer);
         retryCount = 0;
-        reportedFailure = null;
         let panelRecoveryFailed = false;
         if (repair) {
           try {
@@ -305,21 +310,19 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
             report("Decision patch verification succeeded, but panel recovery failed; run Decision: Show Latest Decision.");
           }
         }
-        if (result.changed) {
-          notify("showInformationMessage",
-            "Decision integration was repaired and verified. Reload VS Code to activate the composer and settings.",
-            ["Reload Window"], (selected) => {
-              if (selected === "Reload Window") return vscode.commands.executeCommand("workbench.action.reloadWindow");
-            });
-        } else if (manual) {
-          const hookNotice = installation?.status === "installed" ? "Bundled hook installed. " : "";
-          const text = hookNotice + (result.status === "ready" ? "Decision integration is verified for the installed Codex extension." :
-            "Decision integration needs repair for the installed Codex extension.");
-          notify("showInformationMessage", text, result.status === "ready" ? [] : ["Repair Integration"], (selected) => {
+        const patchNotice = result.changed ? "The Decision UI patch was repaired. Reload VS Code to activate it."
+          : result.status === "ready" ? "The Decision UI patch is verified." : "The Decision UI patch needs repair.";
+        const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice + " " + trustNotice;
+        if (manual || result.changed || (hookTrust !== "trusted" && reportedFailure !== message)) {
+          const actions = result.changed ? ["Reload Window"] : result.status !== "ready" ? ["Repair Integration"] : [];
+          notify(hookTrust === "trusted" ? "showInformationMessage" : "showWarningMessage", message, actions, (selected) => {
+            if (selected === "Reload Window") return vscode.commands.executeCommand("workbench.action.reloadWindow");
             if (selected === "Repair Integration") schedule(true);
           });
         }
-        return panelRecoveryFailed ? { ...result, panelRecoveryFailed } : result;
+        reportedFailure = hookTrust === "trusted" ? null : message;
+        return { ...result, status: result.status === "ready" && hookTrust !== "trusted" ? "hook-review" : result.status,
+          patchStatus: result.status, hookTrust, ...(panelRecoveryFailed ? { panelRecoveryFailed } : {}) };
       } catch (error) {
         if (disposed) return;
         const diagnostic = failureMessage(error);
@@ -370,7 +373,8 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     vscode.extensions.onDidChange(() => schedule()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("codexDecision") ||
-          event.affectsConfiguration("chatgpt.runCodexInWindowsSubsystemForLinux")) schedule();
+          event.affectsConfiguration("chatgpt.runCodexInWindowsSubsystemForLinux") ||
+          event.affectsConfiguration("chatgpt.cliExecutable")) schedule();
     }),
     { dispose() { disposed = true; clearTimeout(timer); clearTimeout(retryTimer); } });
   schedule();

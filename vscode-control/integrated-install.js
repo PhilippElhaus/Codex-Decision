@@ -42,6 +42,34 @@ function linuxPath(filename) {
     !/[\r\n\0]/.test(filename) && path.posix.normalize(filename) === filename;
 }
 
+// Trust belongs to the app-server that executes tools in this workspace.
+// The installer still uses the host's bundled CLI for plugin management.
+async function inspectHookTrust(vscode, installation) {
+  try {
+    const { decisionctl, pluginId, codex, convert, execute } = installation;
+    const editor = vscode.window.activeTextEditor?.document.uri;
+    const folders = vscode.workspace.workspaceFolders;
+    const folder = (editor && vscode.workspace.getWorkspaceFolder?.(editor)) ??
+      (folders?.length === 1 ? folders[0] : undefined);
+    if (!folder?.uri.fsPath || !/^codex-decision@[A-Za-z0-9_-]+$/.test(pluginId) || !decisionctl || !codex) {
+      return "unavailable";
+    }
+    const override = vscode.workspace.getConfiguration("chatgpt").get("cliExecutable");
+    const executable = typeof override === "string" && override.trim() ? override : codex;
+    const cwd = await convert(folder.uri.fsPath);
+    const { stdout } = await execute(decisionctl, [
+      "check-hook-trust", "--codex", executable, "--cwd", cwd, "--plugin-id", pluginId, "--json",
+    ], { timeout: 40_000, maxBuffer: 16_384, windowsHide: true });
+    const reply = JSON.parse(stdout);
+    if (reply.pluginId === pluginId && ["trusted", "modified", "untrusted", "disabled", "unknown"].includes(reply.status)) {
+      return reply.status;
+    }
+  } catch {
+    // Subprocess errors can contain local paths, arguments, and private output.
+  }
+  return "unavailable";
+}
+
 async function ensureIntegratedInstall(vscode, context, options = {}) {
   const processRun = options.run || runFile;
   const run = async (...args) => {
@@ -100,9 +128,8 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
     }
     const installNative = options.installNative || (values => runInstaller(run,
       path.join(payload, "hooks", "bin", "windows-x86_64", "decisionctl.exe"), values));
-    const result = await installNative({ payload,
-      codex: path.join(host.extensionPath, "bin", "windows-x86_64", "codex.exe"),
-      dataDirectory: configured });
+    const codex = path.join(host.extensionPath, "bin", "windows-x86_64", "codex.exe");
+    const result = await installNative({ payload, codex, dataDirectory: configured });
     if (!["ready", "installed"].includes(result.status) ||
         typeof result.dataDirectory !== "string" || !path.win32.isAbsolute(result.dataDirectory) ||
         /[\r\n\0]/.test(result.dataDirectory) || typeof result.decisionctl !== "string") {
@@ -110,7 +137,7 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
     }
     await saveDirectory(configured || result.dataDirectory,
       Boolean(configured) && path.win32.normalize(configured) === path.win32.normalize(result.dataDirectory));
-    return { ...result, backend: "native", distro: null, execute: run, convert: async (filename) => filename };
+    return { ...result, codex, backend: "native", distro: null, execute: run, convert: async (filename) => filename };
   }
   let distro = null;
   let execute;
@@ -164,8 +191,8 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
   // installer verifies the configured directory against Codex's canonical store
   // before success, so that exact verified location can join automatic switching.
   await saveDirectory(directory, Boolean(linuxConfigured) && linuxConfigured === result.dataDirectory);
-  return { ...result, dataDirectory: directory, linuxDataDirectory: result.dataDirectory,
+  return { ...result, codex, dataDirectory: directory, linuxDataDirectory: result.dataDirectory,
     backend: platform === "win32" ? "wsl" : "linux", distro, execute, convert };
 }
 
-module.exports = { ensureIntegratedInstall, remoteDataKey, runInstaller };
+module.exports = { ensureIntegratedInstall, inspectHookTrust, remoteDataKey, runInstaller };

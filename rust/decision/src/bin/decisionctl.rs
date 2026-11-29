@@ -536,12 +536,8 @@ fn run() -> Result<(), String> {
             Path::new(&args[8]),
         );
     }
-    if args.len() == 6
-        && args[1] == "check-hook-trust"
-        && args[2] == "--cwd"
-        && args[4] == "--plugin-id"
-    {
-        return trust::check_hook_trust(Path::new(&args[3]), Some(&args[5]));
+    if args.get(1).is_some_and(|arg| arg == "check-hook-trust") {
+        return trust::run(&args[2..]);
     }
     if args.len() == 6 && args[1] == "set-key" && args[2] == "--data-dir" && args[4] == "--provider"
     {
@@ -555,7 +551,7 @@ fn run() -> Result<(), String> {
         );
     }
     if args.len() != 4 {
-        return Err("usage: decisionctl activity --data-dir <PLUGIN_DATA> --session <thread-id> | set-key --data-dir <PLUGIN_DATA> | package|check-release-versions --root <repository> | check-hook-trust --cwd <repository> [--plugin-id <id>] | patch-webview <apply|update|restore|status> --root <repository-or-control> --extension <path> --backup <path> | evaluate-quality --cases <private JSON>".into());
+        return Err("usage: decisionctl activity --data-dir <PLUGIN_DATA> --session <thread-id> | set-key --data-dir <PLUGIN_DATA> | package|check-release-versions --root <repository> | check-hook-trust --cwd <repository> [--plugin-id <id>] [--codex <executable>] [--json] | patch-webview <apply|update|restore|status> --root <repository-or-control> --extension <path> --backup <path> | evaluate-quality --cases <private JSON>".into());
     }
     if args[2] == "--root" {
         let root = Path::new(&args[3]);
@@ -564,9 +560,6 @@ fn run() -> Result<(), String> {
             "check-release-versions" => release::check_versions(root),
             _ => Err("unknown repository command".into()),
         };
-    }
-    if args[1] == "check-hook-trust" && args[2] == "--cwd" {
-        return trust::check_hook_trust(Path::new(&args[3]), None);
     }
     if args[1] == "evaluate-quality" && args[2] == "--cases" {
         return evaluate_quality(&PathBuf::from(&args[3]));
