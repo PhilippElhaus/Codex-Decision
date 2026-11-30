@@ -18,7 +18,7 @@ const sha = text => crypto.createHash("sha256").update(text).digest("hex");
 const NAMES = new Set(["Bash", "exec", "functions.exec", "exec_command", "wait", "functions.wait", "sleep",
   "spawn_agent", "send_message", "followup_task", "list_agents", "wait_agent", "interrupt_agent",
   "request_user_input", "request_user_input_async", "webrun", "web.run",
-  "mcp__lab_control__lab_session_execute", "mcp__lab_control__lab_session_wait", "classifying",
+  "mcp__lab_control__lab_session_execute", "mcp__lab_control__lab_process_wait", "mcp__lab_control__lab_session_wait", "classifying",
   "classification_start", "keep", "replace", "candidate", "skip", "error", "relevance_policy",
   "line_policy", "no_omissions", "observe", "missing_task_context", "unsupported_command",
   "mcp_replacement_disabled", "unsupported_envelope", "insufficient_savings", "small", "large",
@@ -140,8 +140,8 @@ function addEvent(summary, event) {
   }
   // Classification-only skips carry real request timing and usage. Keep these
   // in request totals even though no line evaluation or receipt was committed.
-  for (const [field, target] of [["requests", "requests"], ["elapsed_ms", "elapsed_ms"]]) {
-    if (event[field] !== undefined && event[field] !== null) count(summary, target, event[field]);
+  for (const field of ["requests", "elapsed_ms"]) {
+    if (event[field] != null) count(summary, field, event[field]);
   }
   if (event.api_usage && Number.isSafeInteger(event.api_usage.input_tokens) && Number.isSafeInteger(event.api_usage.output_tokens)) {
     count(summary, "api_input_tokens", event.api_usage.input_tokens);
@@ -169,9 +169,7 @@ function addEvent(summary, event) {
   }
   count(summary.tools, safeName(event.tool));
   count(summary.routing, safeName(event.routing));
-  for (const [field, target] of [["lines_omitted", "proposed_omitted_lines"]]) {
-    if (event[field] !== undefined && event[field] !== null) count(summary, target, event[field]);
-  }
+  if (event.lines_omitted != null) count(summary, "proposed_omitted_lines", event.lines_omitted);
   if (event.status === "replace") {
     count(summary.replacements_by_tool, safeName(event.tool));
     if (/^[a-f0-9]{64}$/.test(event.source_sha256)) summary.replacement_source_hashes.add(event.source_sha256);

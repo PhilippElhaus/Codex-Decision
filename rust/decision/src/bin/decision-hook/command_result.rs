@@ -2,7 +2,6 @@
 use super::projection::command_projection;
 use super::*;
 
-const MAX_PROJECTION: usize = 2_000_000;
 const MAX_BATCH_ITEMS: usize = 128;
 
 pub(super) struct CommandView {
@@ -28,27 +27,13 @@ fn known_command_fields(object: &serde_json::Map<String, Value>) -> bool {
 }
 
 fn command_payload<'a>(body: &'a Value, parsed: Option<&'a Value>) -> Option<&'a Value> {
-    if known_command_result(body) {
-        return Some(body);
-    }
-    let object = body.as_object()?;
-    if !object
-        .keys()
-        .all(|key| matches!(key.as_str(), "content" | "structuredContent" | "isError"))
-        || object.get("isError").is_some_and(|value| value != false)
-    {
-        return None;
-    }
-    let content = object.get("content")?.as_array()?;
-    if content.len() != 1 {
-        return None;
-    }
-    let block = content[0].as_object()?;
-    if block.len() != 2 || block.get("type")? != "text" {
-        return None;
-    }
-    let parsed = parsed?;
-    (object.get("structuredContent")? == parsed && known_command_result(parsed)).then_some(parsed)
+    // A wrapped command requires the matching structured copy.
+    let payload = if body.get("structuredContent").is_some() {
+        parsed?
+    } else {
+        body
+    };
+    known_command_result(payload).then_some(payload)
 }
 
 #[cfg(test)]
@@ -118,10 +103,12 @@ pub(super) fn command_view_preparsed(body: &Value, parsed: Option<&Value>) -> Op
         };
         let decoded = decode_envelope(value);
         let payload = command_payload(value, decoded.as_ref())?;
-        let projection = command_projection(payload.as_object()?);
         let output = payload["output"].as_str()?;
+        if output.len() > MAX_PROJECTION {
+            return None;
+        }
         let output_lines = physical_lines(output);
-        if output.len() > MAX_PROJECTION || output_lines > MAX_SOURCE_LINES {
+        if output_lines > MAX_SOURCE_LINES {
             return None;
         }
         // Flattening must not let an earlier log hide a later source object,
@@ -147,7 +134,7 @@ pub(super) fn command_view_preparsed(body: &Value, parsed: Option<&Value>) -> Op
             boundaries.push((line + 2, line + 1 + output_lines));
         }
         line += 2 + output_lines;
-        source.push_str(&projection);
+        source.push_str(&command_projection(payload.as_object()?));
         if !source.ends_with('\n') {
             source.push('\n');
         }
@@ -160,11 +147,6 @@ pub(super) fn command_view_preparsed(body: &Value, parsed: Option<&Value>) -> Op
         boundaries,
         protected,
     })
-}
-
-fn physical_lines(text: &str) -> usize {
-    text.bytes().filter(|byte| *byte == b'\n').count()
-        + usize::from(!text.is_empty() && !text.ends_with('\n'))
 }
 
 #[cfg(test)]

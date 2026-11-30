@@ -6,6 +6,31 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { readSessionActivity, readRecentOutcomes } = require("../../../vscode-control/core");
+const { readFileRecord } = require("../../../vscode-control/private-records");
+
+test("private record buffers track file size and enforce the limit across concurrent appends", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "decision-record-size-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const filename = path.join(directory, "record");
+  await fs.writeFile(filename, "old");
+  const record = await readFileRecord(filename, 8 * 1024 * 1024);
+  assert.equal(record.bytes.toString(), "old");
+  assert.equal(record.bytes.buffer.byteLength, 4);
+
+  const open = fs.open;
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await open(...args);
+    const stat = handle.stat.bind(handle);
+    handle.stat = async () => {
+      const details = await stat();
+      await fs.appendFile(filename, "more");
+      return details;
+    };
+    return handle;
+  });
+  assert.equal((await readFileRecord(filename, 7)).bytes.toString(), "oldmore");
+  await assert.rejects(readFileRecord(filename, 10), /Unsafe Decision private record/);
+});
 
 test("one activity snapshot uses one atomic stats record and handles short file reads", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "decision-atomic-counters-"));

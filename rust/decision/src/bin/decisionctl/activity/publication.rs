@@ -50,21 +50,8 @@ fn load(
         Ok(())
     };
     check(&metadata)?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|_| "activity publication open")?;
+    let mut file =
+        codex_decision::open_read_nofollow(path).map_err(|_| "activity publication open")?;
     #[cfg(windows)]
     if strict {
         codex_decision::windows::private(&file, 1)?;

@@ -76,16 +76,10 @@ jobs:
           key: tia-${{ runner.os }}-${{ runner.arch }}-${{ github.event.pull_request.base.sha || github.sha }}
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
-      - name: Collect complete Rust function evidence on main
-        if: github.event_name != 'pull_request'
+      - name: Run Rust function tests
         run: |
           umask 022
-          python scripts/tia/run.py rust --collect
-      - name: Test affected Rust functions on pull requests
-        if: github.event_name == 'pull_request'
-        run: |
-          umask 022
-          python scripts/tia/run.py rust
+          python scripts/tia/run.py rust ${{ github.event_name == 'push' && '--collect' || '' }}
       - name: Build native mock runtimes for boundary checks
         run: cargo test --locked -p codex-decision --no-run
       - name: Test telemetry with private directory permissions
@@ -102,21 +96,12 @@ jobs:
       - run: node scripts/pipeline_commit_interrupt.cjs --hook .cache/cargo/verification/decision-hook --out .local/quality/pipeline-ci-publication
       - run: node scripts/pipeline_stress.cjs --hook .cache/cargo/verification/decision-hook --provider openai --concurrency 4 --rounds 6 --lines 256,1024 --faults http,json,oversize,probability,model,timeout --jitter-ms 10 --out .local/quality/pipeline-ci-openai
       - run: node scripts/pipeline_stress.cjs --hook .cache/cargo/verification/decision-hook --provider typesafe --concurrency 4 --rounds 6 --lines 256,1024 --faults http,json,oversize,probability,model,timeout --jitter-ms 10 --out .local/quality/pipeline-ci-typesafe
-      - name: Collect complete Node function evidence on main
-        if: github.event_name != 'pull_request'
+      - name: Run Node function tests
         env:
           DECISIONCTL_TEST: .cache/cargo/verification/decisionctl
-        run: python scripts/tia/run.py node --collect
-      - name: Collect complete Python function evidence on main
-        if: github.event_name != 'pull_request'
-        run: python scripts/tia/run.py python --collect
-      - name: Test affected Node and Python functions on pull requests
-        if: github.event_name == 'pull_request'
-        env:
-          DECISIONCTL_TEST: .cache/cargo/verification/decisionctl
-        run: |
-          python scripts/tia/run.py node
-          python scripts/tia/run.py python
+        run: python scripts/tia/run.py node ${{ github.event_name == 'push' && '--collect' || '' }}
+      - name: Run Python function tests
+        run: python scripts/tia/run.py python ${{ github.event_name == 'push' && '--collect' || '' }}
       - name: Save verified main-branch function coverage
         if: github.ref == 'refs/heads/main' && success()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -151,8 +136,8 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install playwright==1.63.0
       - run: python3 -m playwright install --with-deps chromium
-      - run: python3 vscode-control/scripts/browser_smoke.py --browser chromium
-      - run: python3 vscode-control/scripts/browser_quality.py --rounds 50 --seed 7 --fallback-every 5 --out .local/quality/browser-ci
+      - name: Run browser smoke and quality checks
+        run: python3 scripts/tia/gates.py browser
       - run: node -e 'const fs=require("node:fs"); globalThis.window={}; require("./tests/fixtures/reviewed-test-failure-panel.js"); fs.writeFileSync(".local/quality/resident-panel.json", JSON.stringify(window.DECISION_REVIEWED_TEST_FAILURE));'
       - run: python3 vscode-control/scripts/browser_quality.py --rounds 4 --seed 7 --resident-panels --reload-every 2 --settle-every 1 --fallback-every 2 --panel .local/quality/resident-panel.json --panel tests/fixtures/resident-panel.json --out .local/quality/resident-panel-ci
       - name: Save browser failure reports
@@ -187,9 +172,7 @@ jobs:
           name: windows-runtime
           path: .local/ci/windows-runtime
       - name: Install both production Windows binaries
-        run: |
-          cp .local/ci/windows-runtime/decision-hook.exe hooks/bin/windows-x86_64/decision-hook.exe
-          cp .local/ci/windows-runtime/decisionctl.exe hooks/bin/windows-x86_64/decisionctl.exe
+        run: cp .local/ci/windows-runtime/{decision-hook,decisionctl}.exe hooks/bin/windows-x86_64/
       - name: Build and verify plugin archive
         run: ./scripts/build_submission.sh
       - name: Build and verify integrated VSIX

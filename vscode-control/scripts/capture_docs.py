@@ -17,6 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT.parent / 'docs' / 'images'
 
 
+COMPOSER_CAPTURES = (
+    ('composer', 'decision-toggle.png', 620, 240),
+    ('tooltip', 'decision-activity.png', 900, 560),
+    ('onboarding', 'decision-connect.png', 950, 610),
+    ('settings', 'decision-settings-overview.png', 1040, 1280),
+)
+
+
 def crop_activity(path: Path, layout: dict) -> None:
     """Keep the actual tooltip and composer, excluding empty canvas above."""
     with Image.open(path) as captured:
@@ -27,17 +35,15 @@ def crop_activity(path: Path, layout: dict) -> None:
 
 
 def crop_settings(path: Path, layout: dict) -> None:
-    """Split at section boundaries so both browser captures keep complete rows."""
+    """Crop the published overview at the next section boundary."""
     with Image.open(path) as settings:
         split = layout['settingsSplit'] * 2
         bottom = layout['settingsBottom'] * 2
         if not 0 < split < bottom <= settings.height:
             raise RuntimeError(f'Settings sections exceed the capture: {layout}')
-        for name, box in (
-            ('decision-settings-overview.png', (0, 0, settings.width, split)),
-            ('decision-settings-filters.png', (0, split, settings.width, bottom)),
-        ):
-            settings.crop(box).save(IMAGES / name, optimize=True)
+        overview = settings.crop((0, 0, settings.width, split))
+    overview.save(path, optimize=True)
+
 
 
 def chromium_capture() -> None:
@@ -47,25 +53,16 @@ def chromium_capture() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            for state, name, width, height in (
-                ('composer', 'decision-toggle.png', 620, 240),
-                ('tooltip', 'decision-activity.png', 900, 560),
-                ('classification', 'decision-classification.png', 620, 240),
-                ('onboarding', 'decision-connect.png', 950, 610),
-                ('settings', 'decision-settings.png', 1040, 1280),
-            ):
+            for state, name, width, height in COMPOSER_CAPTURES:
                 page = browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=2)
                 page.goto((ROOT.parent / 'tests/browser/visual_harness.html').as_uri() + '?demo=' + state)
                 page.wait_for_function('document.title === "DECISION_VISUAL_READY"')
-                if state in ('composer', 'classification'):
+                if state == 'composer':
                     assert page.locator('#codex-decision-menu').count() == 0
                     assert page.locator('#codex-decision-button').get_attribute('role') == 'switch'
                     assert page.locator('#codex-decision-button').get_attribute('aria-checked') == 'true'
                     layout = json.loads(page.locator('body').get_attribute('data-layout'))
                     assert abs(layout['buttonTop'] - layout['anchorTop'] - layout['screenshotOffset']) <= 10
-                    if state == 'classification':
-                        page.evaluate('window.dispatchEvent(new Event("focus"))')
-                        page.wait_for_function('document.getElementById("codex-decision").dataset.classifying === "true" && document.getElementById("codex-decision-button").style.color === "rgb(105, 174, 240)"')
                 elif state == 'tooltip':
                     assert page.locator('#codex-decision-tip').is_visible()
                     assert page.locator('#codex-decision-requests').inner_text() == '2 API requests · 14 skipped outputs'
@@ -86,30 +83,18 @@ def chromium_capture() -> None:
                     crop_settings(IMAGES / name, json.loads(page.locator('body').get_attribute('data-layout')))
                 print(name)
                 page.close()
-            (IMAGES / 'decision-settings.png').unlink()
-            for state, name, height in (
-                ('onboarding', 'decision-connect-custom.png', 1250),
-                ('settings', 'decision-settings-custom.png', 1800),
-            ):
-                page = browser.new_page(viewport={'width': 1100, 'height': height}, device_scale_factor=2)
-                page.goto((ROOT.parent / 'tests/browser/visual_harness.html').as_uri() + f'?demo={state}&custom')
-                page.wait_for_function('document.title === "DECISION_VISUAL_READY"')
-                prefix = 'codex-decision-settings' if state == 'settings' else 'codex-decision'
-                assert page.locator(f'#{prefix}-provider').input_value() == 'custom'
-                assert page.locator(f'#{prefix}-auth').input_value() == 'basic'
-                assert page.locator(f'#{prefix}-password').is_visible()
-                assert page.locator(f'#{prefix}-password').input_value() == ''
-                for field in ('response-model', 'ca-certificate'):
-                    assert page.locator(f'#{prefix}-{field}').is_visible()
-                    assert page.locator(f'#{prefix}-{field}').input_value() == ''
-                assert page.locator(f'#{prefix}-endpoint').input_value() == 'https://decisions.example.com/v1/decisions'
-                if state == 'settings':
-                    bottom = page.locator('#codex-decision-settings-panel section').nth(1).evaluate('node => Math.ceil(node.getBoundingClientRect().bottom + 20)')
-                    page.screenshot(path=str(IMAGES / name), clip={'x': 0, 'y': 0, 'width': 1100, 'height': bottom})
-                else:
-                    page.screenshot(path=str(IMAGES / name))
-                print(name)
-                page.close()
+            page = browser.new_page(viewport={'width': 1100, 'height': 1250}, device_scale_factor=2)
+            page.goto((ROOT.parent / 'tests/browser/visual_harness.html').as_uri() + '?demo=onboarding&custom')
+            page.wait_for_function('document.title === "DECISION_VISUAL_READY"')
+            assert page.locator('#codex-decision-provider').input_value() == 'custom'
+            assert page.locator('#codex-decision-auth').input_value() == 'basic'
+            for field in ('password', 'response-model', 'ca-certificate'):
+                control = page.locator(f'#codex-decision-{field}')
+                assert control.is_visible() and control.input_value() == ''
+            assert page.locator('#codex-decision-endpoint').input_value() == 'https://decisions.example.com/v1/decisions'
+            page.screenshot(path=str(IMAGES / 'decision-connect-custom.png'))
+            print('decision-connect-custom.png')
+            page.close()
             for state, name, height, count, expected in (
                 ('fifty', 'decision-panel.png', 900, 50, ('47 / 50 removed',)),
                 ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', 'Why outputs were skipped', 'Observed outputs')),
@@ -152,20 +137,13 @@ def main() -> None:
     try:
         target = windows_path(ROOT.parent / 'tests/browser/visual_harness.html').replace('\\', '/')
         address = 'file:///' + quote(target, safe='/:')
-        captures = [
-            ('composer', 'decision-toggle.png', 620, 240),
-            ('tooltip', 'decision-activity.png', 900, 560),
-            ('classification', 'decision-classification.png', 620, 240),
-            ('onboarding', 'decision-connect.png', 950, 610),
-            ('settings', 'decision-settings.png', 1040, 1280),
-        ]
-        for state, name, width, height in captures:
-            output = profile / name if state == 'settings' else IMAGES / name
+        for state, name, width, height in COMPOSER_CAPTURES:
+            output = IMAGES / name
             result = subprocess.run([
                 str(edge), '--headless', '--disable-gpu', '--no-first-run',
                 '--no-default-browser-check', '--disable-extensions',
                 '--hide-scrollbars', '--force-device-scale-factor=2',
-                f'--virtual-time-budget={400 if state == "classification" else 950}', f'--window-size={width},{height}',
+                '--virtual-time-budget=950', f'--window-size={width},{height}',
                 f'--user-data-dir={windows_path(profile / state)}',
                 '--dump-dom', f'--screenshot={windows_path(output)}', address + '?demo=' + state,
             ], capture_output=True, text=True, timeout=30, check=False)
@@ -178,8 +156,6 @@ def main() -> None:
             layout = json.loads(unescape(found.group(1)))
             if state not in ('onboarding', 'settings') and abs((layout['buttonTop'] - layout['anchorTop']) - layout['screenshotOffset']) > 10:
                 raise RuntimeError(f'{name} is vertically misaligned: {layout}')
-            if state == 'classification' and 'data-classifying="true"' not in result.stdout:
-                raise RuntimeError('Classification did not light up the composer')
             if state == 'tooltip' and ('2 API requests · 14 skipped outputs' not in result.stdout or
                                        'Output too short to check.' not in result.stdout):
                 raise RuntimeError('Composer activity counts and latest hook outcome were not rendered')
@@ -194,8 +170,9 @@ def main() -> None:
                                         'Omit cutoff' not in result.stdout or
                                         '>Filter</option>' not in result.stdout):
                 raise RuntimeError('Decision settings were not rendered in Codex settings')
+            if state == 'settings':
+                crop_settings(output, layout)
             print(f'{name}: {output.stat().st_size} bytes; layout={layout}')
-        crop_settings(profile / 'decision-settings.png', layout)
         panel_address = 'file:///' + quote(windows_path(ROOT.parent / 'tests/browser/decision_panel_harness.html').replace('\\', '/'), safe='/:')
         for state, name, height, row_count, expected in (
             ('fifty', 'decision-panel.png', 900, 50, ('47 / 50 removed',)),

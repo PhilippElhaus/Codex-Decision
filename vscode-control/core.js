@@ -8,7 +8,7 @@ const { restrictWslPath, wslLocation } = require("./private-paths");
 const securedWslPaths = new Map();
 const { provider, parseHealthResult } = require("./providers");
 const { defaults, validate } = require("./schema");
-const { readFileRecord,
+const { readFileRecord, readFileRange,
   validateDirectoryPath,validateSessionPath,parseUniqueJson,parseUnsignedJson } = require("./private-records");
 const {withPublication} = require("./publication-journal");
 const { createActivityReader } = require("./activity-cache");
@@ -144,29 +144,21 @@ async function atomicWrite(target, content) {
 }
 
 async function readHookHealth(directory) {
-  const filename = path.join(directory, "logs", "hook-health.json");
-  let file;
+  const filename = path.resolve(directory, "logs", "hook-health.json");
   try {
     await validateSessionPath(directory);
     await validateDirectoryPath(path.join(directory, "logs"));
     const logs = await fs.lstat(path.dirname(filename));
     if (!logs.isDirectory() || logs.isSymbolicLink()) throw new Error("Unsafe Decision hook health directory");
-    const details = await fs.lstat(filename);
-    if (!details.isFile() || details.isSymbolicLink() || details.size > 4096) throw new Error("Unsafe Decision hook health");
-    file = await fs.open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-    const opened = await file.stat();
-    if (!opened.isFile() || opened.size > 4096) throw new Error("Unsafe Decision hook health");
-    const bytes = await readFileRange(file, 4097, 0);
-    if (bytes.length > 4096) throw new Error("Unsafe Decision hook health");
-    const health = parseUnsignedJson(bytes,keys => keys.length === 1 &&
+    const record = await readFileRecord(filename, 4096, { unsafeMessage: "Unsafe Decision hook health" });
+    if (!record) return null;
+    const health = parseUnsignedJson(record.bytes,keys => keys.length === 1 &&
       (["version","counter_scheme","last_seen_ms","last_success_ms","last_error_ms","last_skip_ms"].includes(keys[0]) ||
         Object.hasOwn(HEALTH_ACTIVITY_KEYS,keys[0])) || keys.length === 2 && ["skip_counts","skip_details"].includes(keys[0]));
     if (!health || health.version !== 1 || typeof health.hook_version !== "string" ||
         health.hook_version.length > 80 || !/^\d+\.\d+\.\d+$/.test(health.hook_version) ||
         !Number.isSafeInteger(health.last_seen_ms) || health.last_seen_ms <= 0 ||
         health.last_seen_ms > Date.now() + 300_000 ||
-        (health.skipped !== undefined && (!Number.isSafeInteger(health.skipped) || health.skipped < 0)) ||
-        (health.api_requests !== undefined && (!Number.isSafeInteger(health.api_requests) || health.api_requests < 0)) ||
         Object.keys(HEALTH_ACTIVITY_KEYS).some((key) => health[key] !== undefined &&
           (!Number.isSafeInteger(health[key]) || health[key] < 0)) ||
         ["last_success_ms", "last_error_ms", "last_skip_ms"].some((key) =>
@@ -194,7 +186,7 @@ async function readHookHealth(directory) {
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
-  } finally { await file?.close(); }
+  }
 }
 
 function validateCounterMap(value, name) {
@@ -329,18 +321,6 @@ function readInstallationStats(directory) {
   return legacyActivity ? legacyActivity.readInstallationStats(directory) :
     activityView(nativeCommands, directory, "--installation");
 }
-
-async function readFileRange(file, length, position) {
-  const buffer = Buffer.alloc(length);
-  let offset = 0;
-  while (offset < length) {
-    const { bytesRead } = await file.read(buffer, offset, length - offset, position + offset);
-    if (!bytesRead) break;
-    offset += bytesRead;
-  }
-  return buffer.subarray(0, offset);
-}
-
 
 // A bounded tail restores history without replaying classification pulses.
 // Retention can remove older outcomes while leaving cumulative totals intact.

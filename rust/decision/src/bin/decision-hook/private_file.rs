@@ -45,19 +45,7 @@ fn private_reader(path: &Path) -> std::io::Result<(File, fs::Metadata)> {
             .ok_or_else(|| std::io::Error::other("invalid private path"))?,
     )
     .map_err(std::io::Error::other)?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
-    }
-    let file = options.open(path)?;
+    let file = codex_decision::open_read_nofollow(path)?;
     #[cfg(windows)]
     codex_decision::windows::private(&file, 2)
         .map_err(|message| std::io::Error::new(std::io::ErrorKind::PermissionDenied, message))?;

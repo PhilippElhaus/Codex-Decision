@@ -16,10 +16,10 @@ def main():
     args = parser.parse_args()
     if args.family == "node":
         prepare_native_cli()
-    current = inventory()
     if args.collect:
         if args.plan or args.full:
             parser.error("--collect cannot be combined with --plan or --full")
+        current = inventory()
         if args.family == "node":
             from node import collect
         elif args.family == "python":
@@ -32,12 +32,14 @@ def main():
         save(args.family, current, tests, functions)
         print(f"Recorded {len(tests)} {args.family} test functions", flush=True)
         return
-    try:
-        plan = select(args.family, load(args.family), current)
-    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
-        plan = {"mode": "full", "reason": "invalid coverage manifest", "tests": []}
     if args.full:
         plan = {"mode": "full", "reason": "complete suite requested", "tests": []}
+    else:
+        current = inventory()
+        try:
+            plan = select(args.family, load(args.family), current)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+            plan = {"mode": "full", "reason": "invalid coverage manifest", "tests": []}
     print(json.dumps({"family": args.family, **plan,
                       "tests": [t["id"] for t in plan["tests"]]}, indent=2), flush=True)
     if args.plan:

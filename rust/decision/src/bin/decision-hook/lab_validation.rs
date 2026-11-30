@@ -2,102 +2,60 @@
 use super::*;
 
 pub(super) fn streams(object: &serde_json::Map<String, Value>) -> Option<(&str, &str)> {
-    if object.len() == 6
-        && object.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "exit_code"
-                    | "stdout"
-                    | "stderr"
-                    | "duration_ms"
-                    | "output_truncated"
-                    | "writable_layer_bytes"
-            )
-        })
-        && object["exit_code"].as_i64().is_some()
-        && object["duration_ms"].as_u64().is_some()
-        && object["output_truncated"] == false
-        && object["writable_layer_bytes"].as_u64().is_some()
-    {
-        return Some((object["stdout"].as_str()?, object["stderr"].as_str()?));
+    // Require every field by name and the exact field count to exclude extras.
+    if object.len() == 6 {
+        object.get("exit_code")?.as_i64()?;
+        object.get("duration_ms")?.as_u64()?;
+        object.get("writable_layer_bytes")?.as_u64()?;
+        if object.get("output_truncated")? != false {
+            return None;
+        }
+        return Some((
+            object.get("stdout")?.as_str()?,
+            object.get("stderr")?.as_str()?,
+        ));
     }
-    if object
-        .get("session_id")
-        .and_then(Value::as_str)
-        .is_none_or(|id| Uuid::parse_str(id).is_err())
-        || object
-            .get("process_id")
-            .and_then(Value::as_str)
-            .is_none_or(|id| Uuid::parse_str(id).is_err())
-        || object.get("running").and_then(Value::as_bool).is_none()
-        || object.get("exit_code").and_then(Value::as_i64).is_none()
-    {
-        return None;
+    // Lab-Control's process reader includes total runtime when known. Older
+    // observations omit it. The reader caps recorded runtimes at seven days.
+    match (object.len(), object.get("process_duration_ms")) {
+        (10, None) | (11, Some(Value::Null)) => {}
+        (11, Some(ms)) if ms.as_u64().is_some_and(|ms| ms <= 604_800_000) => {}
+        _ => return None,
     }
-    if object.len() != 10
-        || !object.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "session_id"
-                    | "process_id"
-                    | "running"
-                    | "exit_code"
-                    | "stdout"
-                    | "stderr"
-                    | "terminal"
-                    | "wait_timed_out"
-                    | "duration_ms"
-                    | "outcome_reason"
-            )
-        })
-        || object["terminal"].as_bool().is_none()
-        || object["wait_timed_out"].as_bool().is_none()
-        || object["duration_ms"].as_u64().is_none()
-        || object["outcome_reason"]
-            .as_str()
-            .is_none_or(|reason| reason.len() > 256)
-    {
+    Uuid::parse_str(object.get("session_id")?.as_str()?).ok()?;
+    Uuid::parse_str(object.get("process_id")?.as_str()?).ok()?;
+    object.get("duration_ms")?.as_u64()?;
+    if object.get("outcome_reason")?.as_str()?.len() > 256 {
         return None;
     }
     // The installed reader uses -1 while running/unknown, clamps completed
-    // exits to0..255, and derives terminal from that single observed state.
-    let running = object["running"].as_bool()?;
-    let exit = object["exit_code"].as_i64()?;
-    let terminal = object["terminal"].as_bool()?;
+    // exits to 0..255, and derives terminal from that single observed state.
+    let running = object.get("running")?.as_bool()?;
+    let exit = object.get("exit_code")?.as_i64()?;
+    let terminal = object.get("terminal")?.as_bool()?;
+    let timed_out = object.get("wait_timed_out")?.as_bool()?;
     if !(-1..=255).contains(&exit)
         || running && exit != -1
         || terminal != (!running && exit >= 0)
-        || terminal && object["wait_timed_out"] == true
+        || terminal && timed_out
     {
         return None;
     }
-    Some((chunk(&object["stdout"])?, chunk(&object["stderr"])?))
+    Some((chunk(object.get("stdout")?)?, chunk(object.get("stderr")?)?))
 }
 
 fn chunk(value: &Value) -> Option<&str> {
     let object = value.as_object()?;
     if object.len() != 7
-        || !object.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "text"
-                    | "bytes_read"
-                    | "next_offset"
-                    | "total_bytes"
-                    | "truncated_at_start"
-                    | "has_more"
-                    | "reset"
-            )
-        })
         || ["truncated_at_start", "has_more", "reset"]
             .iter()
-            .any(|key| object[*key] != false)
+            .any(|key| object.get(*key).and_then(Value::as_bool) != Some(false))
     {
         return None;
     }
-    let read = object["bytes_read"].as_u64()?;
-    let next = object["next_offset"].as_u64()?;
-    let total = object["total_bytes"].as_u64()?;
-    let text = object["text"].as_str()?;
+    let read = object.get("bytes_read")?.as_u64()?;
+    let next = object.get("next_offset")?.as_u64()?;
+    let total = object.get("total_bytes")?.as_u64()?;
+    let text = object.get("text")?.as_str()?;
     (read == text.len() as u64 && read <= next && next == total).then_some(text)
 }

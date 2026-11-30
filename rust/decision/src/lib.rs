@@ -60,6 +60,24 @@ pub fn is_link(metadata: &std::fs::Metadata) -> bool {
     }
 }
 
+/// Open the final path component for reading without following links.
+/// Callers validate the opened file type, size and any ownership requirements.
+pub fn open_read_nofollow(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    options.open(path)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceLine {
     pub number: usize,

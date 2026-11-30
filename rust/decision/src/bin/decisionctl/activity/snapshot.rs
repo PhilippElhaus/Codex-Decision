@@ -18,19 +18,7 @@ pub(super) fn load(path: &Path, limit: u64) -> Result<Value, String> {
     if !metadata.is_file() || codex_decision::is_link(&metadata) || metadata.len() > limit {
         return Err("unsafe activity file".into());
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
-    }
-    let file = options.open(path).map_err(|_| "activity open failed")?;
+    let file = codex_decision::open_read_nofollow(path).map_err(|_| "activity open failed")?;
     let opened = file.metadata().map_err(|_| "activity stat failed")?;
     if !opened.is_file() || codex_decision::is_link(&opened) || opened.len() > limit {
         return Err("unsafe activity file".into());
@@ -131,10 +119,7 @@ pub(super) fn metrics(stats: &Value, health: &Value) -> Result<Value, String> {
     );
     validate_health_counters(&json!({"skip_counts": candidate_reasons}))?;
     result.insert("candidateReasons".into(), candidate_reasons);
-    result.insert(
-        "partialCounters".into(),
-        json!(partial_metric_names(stats, health, active)),
-    );
+    let partial = partial_metric_names(stats, health, active);
     result.insert(
         "estimatedTokensSaved".into(),
         result["savedChars"]
@@ -145,7 +130,7 @@ pub(super) fn metrics(stats: &Value, health: &Value) -> Result<Value, String> {
     result.insert(
         "averageMs".into(),
         match (stats["elapsedMs"].as_u64(), stats["timed"].as_u64()) {
-            _ if partial_metric_names(stats, health, active).contains("averageMs") => Value::Null,
+            _ if partial.contains("averageMs") => Value::Null,
             (Some(elapsed), Some(timed)) if timed > 0 => {
                 json!(rounded_average(elapsed, timed))
             }
@@ -153,6 +138,7 @@ pub(super) fn metrics(stats: &Value, health: &Value) -> Result<Value, String> {
             _ => unknown.clone(),
         },
     );
+    result.insert("partialCounters".into(), json!(partial));
     for (name, key) in [
         ("skip_reasons_partial", "skipReasonsPartial"),
         ("skip_details_partial", "skipDetailsPartial"),

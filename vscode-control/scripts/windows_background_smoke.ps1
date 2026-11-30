@@ -1,6 +1,6 @@
 param(
     [string]$Vsix,
-    [string]$HostExtension = (Join-Path $env:USERPROFILE '.vscode\extensions\openai.chatgpt-26.1021.22027-win32-x64'),
+    [string]$HostExtension,
     [string]$HostRollback,
     [string]$NodeExecutable
 )
@@ -11,6 +11,10 @@ if (-not $Vsix) {
     $Vsix = Join-Path $repository ('.local\submission\codex-decision-' + $version + '.vsix')
 }
 $Vsix = [IO.Path]::GetFullPath($Vsix)
+if (-not $HostExtension) {
+    $HostExtension = & code.cmd --locate-extension openai.chatgpt
+    if ($LASTEXITCODE -ne 0 -or -not $HostExtension) { throw 'Pass the installed Codex extension directory with -HostExtension.' }
+}
 $HostExtension = [IO.Path]::GetFullPath($HostExtension)
 $report = $null
 $runId = [Guid]::NewGuid().ToString('N')
@@ -137,6 +141,7 @@ try {
     $start.Environment['USERPROFILE'] = $fixtureHome
     $start.Environment['LOCALAPPDATA'] = $localState
     $start.Environment['CODEX_HOME'] = $codexHome
+    $start.Environment['GIT_ALLOW_PROTOCOL'] = 'file'
     $start.Environment['DECISION_BACKGROUND_PACKAGE_SHA256'] = (Get-FileHash -LiteralPath $Vsix -Algorithm SHA256).Hash.ToLower()
     $start.Environment['DECISION_BACKGROUND_RUN_ID'] = $runId
     New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($report)) -Force | Out-Null

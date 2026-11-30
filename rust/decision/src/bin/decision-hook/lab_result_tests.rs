@@ -23,9 +23,15 @@ fn envelope(value: &Value) -> Value {
 
 #[test]
 fn known_lab_results_preserve_each_stream_and_every_status_or_cursor_field() {
+    let mut timed = observation("INFO routine\n", "ERROR failure\n");
+    timed["process_duration_ms"] = json!(604_800_000);
+    let mut unknown = timed.clone();
+    unknown["process_duration_ms"] = Value::Null;
     for payload in [
         foreground("INFO routine\r\nDone", "ERROR failure\n"),
         observation("INFO routine\n", "ERROR failure\n"),
+        timed,
+        unknown,
     ] {
         let source = lab_projection(&envelope(&payload)).unwrap();
         let header = source
@@ -168,11 +174,44 @@ fn lab_results_reject_unknown_fields_media_annotations_mismatches_and_truncation
         variants.push(envelope(&chunk));
     }
     variants.push(envelope(&foreground(&"x".repeat(MAX_PROJECTION + 1), "")));
+    for duration in [
+        json!(-1),
+        json!(604_800_001),
+        json!(1.5),
+        json!("5"),
+        json!(true),
+    ] {
+        let mut changed = observation("INFO poll\n", "");
+        changed["process_duration_ms"] = duration;
+        variants.push(envelope(&changed));
+    }
     for body in variants {
         assert!(
             lab_projection(&body).is_none(),
             "unsupported envelope was projected"
         );
+    }
+}
+
+#[test]
+fn exact_field_counts_do_not_allow_an_unknown_field_to_replace_a_required_one() {
+    let streams = observation("INFO poll\n", "");
+    for (body, pointer) in [
+        (foreground("INFO execute\n", ""), ""),
+        (streams.clone(), ""),
+        (streams, "/stdout"),
+    ] {
+        for field in body.pointer(pointer).unwrap().as_object().unwrap().keys() {
+            let mut changed = body.clone();
+            let object = changed
+                .pointer_mut(pointer)
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
+            let value = object.remove(field).unwrap();
+            object.insert("unknown".into(), value);
+            assert!(lab_projection(&changed).is_none(), "{pointer}/{field}");
+        }
     }
 }
 

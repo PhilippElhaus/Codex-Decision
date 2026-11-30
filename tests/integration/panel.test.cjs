@@ -151,13 +151,13 @@ test("the raw checkbox saves a default without a session and new sessions inheri
     assert.equal(messages.at(-1).activity.rawSkips.enabled, false);
     onMessage({ type: "set-raw-skips", enabled: true, scope: idleScope });
     onMessage({ type: "set-raw-skips", enabled: false, scope: idleScope });
-    while (provider.rawTogglePending) await new Promise(resolve => setImmediate(resolve));
+    while (provider.rawToggle) await new Promise(resolve => setImmediate(resolve));
     await provider.refresh();
     assert.equal(messages.at(-1).activity.rawSkips.enabled, false,
       "rapid checkbox changes save the latest intent while the first write is pending");
     const settledScope = messages.at(-1).activity.rawSkips.scope;
     onMessage({ type: "set-raw-skips", enabled: true, scope: settledScope });
-    while (provider.rawTogglePending) await new Promise(resolve => setImmediate(resolve));
+    while (provider.rawToggle) await new Promise(resolve => setImmediate(resolve));
     await provider.refresh();
     assert.equal(messages.at(-1).activity.rawSkips.enabled, true);
     const enabledIdleScope = messages.at(-1).activity.rawSkips.scope;

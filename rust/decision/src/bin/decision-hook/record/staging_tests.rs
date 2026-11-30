@@ -82,8 +82,14 @@ fn recovery_preserves_fresh_unknown_and_linked_content() {
         write_private(path, b"fixture", false).unwrap();
     }
     let old = std::time::SystemTime::now() - Duration::from_secs(61);
-    File::open(&expired).unwrap().set_modified(old).unwrap();
-    File::open(&unknown).unwrap().set_modified(old).unwrap();
+    for path in [&expired, &unknown] {
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
     #[cfg(unix)]
     let linked = {
         let path = root

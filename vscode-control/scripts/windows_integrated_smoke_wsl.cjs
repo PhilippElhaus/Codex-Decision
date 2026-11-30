@@ -23,7 +23,7 @@ async function run(program, args, options) {
       await temporaryFixtureFailure(async () => rawRun("wsl.exe",
         [...isolated.slice(0, index + 1), "touch", `${root}/home/startup-retry-verified`], options));
     }
-    isolated.splice(index + 1, 0, "env", `CODEX_HOME=${root}/codex`,
+    isolated.splice(index + 1, 0, "env", "GIT_ALLOW_PROTOCOL=file", `CODEX_HOME=${root}/codex`,
       `DECISION_TEST_HOME=${root}/home`,
       `CODEX_DECISION_MARKETPLACE_PATH=${root}/home/.local/share/codex-decision/.agents/plugins/marketplace.json`);
   }
@@ -37,7 +37,7 @@ async function run(program, args, options) {
 }
 
 async function temporaryFixtureFailure(mark) {
-  if (testedRetry) return;
+  if (testedRetry || process.env.DECISION_INTEGRATED_TEST_PHASE !== "first") return;
   testedRetry = true;
   await mark();
   throw Object.assign(new Error("Synthetic temporary installer access failure"), { code: "EAGAIN" });

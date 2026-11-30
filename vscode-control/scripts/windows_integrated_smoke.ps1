@@ -12,13 +12,16 @@ if (-not $Vsix) {
     $version = (Get-Content -LiteralPath (Join-Path $repository 'vscode-control\package.json') -Raw | ConvertFrom-Json).version
     $Vsix = Join-Path $repository ('.local\submission\codex-decision-' + $version + '.vsix')
 }
-if (-not $HostExtension) { $HostExtension = Join-Path $env:USERPROFILE '.vscode\extensions\openai.chatgpt-26.1021.22027-win32-x64' }
+if (-not $HostExtension) {
+    $HostExtension = & (Join-Path (Split-Path -Parent $CodeExecutable) 'bin\code.cmd') --locate-extension openai.chatgpt
+    if ($LASTEXITCODE -ne 0 -or -not $HostExtension) { throw 'Pass the installed Codex extension directory with -HostExtension.' }
+}
 $Vsix = [IO.Path]::GetFullPath($Vsix)
 $HostExtension = [IO.Path]::GetFullPath($HostExtension)
 $hostVersion = (Get-Content -LiteralPath (Join-Path $HostExtension 'package.json') -Raw | ConvertFrom-Json).version
-$supportedHosts = @('26.928.31416', '26.930.21537', '26.930.31730', '26.930.41038',
-    '26.930.51102', '26.930.61225', '26.1002.51308', '26.1007.21434', '26.1021.22027')
-if ($hostVersion -notin $supportedHosts) { throw 'Native smoke requires a version-pinned supported Codex host.' }
+if (-not $Native -and -not (Test-Path -LiteralPath (Join-Path $HostExtension 'bin\linux-x86_64\codex') -PathType Leaf)) {
+    throw 'The legacy WSL launcher check requires a Windows Codex package with a bundled Linux CLI. Use -Native for this host.'
+}
 if (-not $HostRollback) { $HostRollback = Join-Path $env:LOCALAPPDATA ('Codex\codex-decision\rollback\' + $hostVersion) }
 $HostRollback = [IO.Path]::GetFullPath($HostRollback)
 $temporary = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -150,7 +153,8 @@ try {
     foreach ($file in @('integrated-install.js', 'integration.js')) {
         Replace-One (Join-Path $control $file) 'const runFile = promisify(execFile);' 'const runFile = require(process.env.DECISION_INTEGRATED_TEST_WRAPPER).run;'
     }
-    Replace-One (Join-Path $control 'extension.js') '    ready: () => ensureIntegratedInstall(vscode, context, {' '    ready: () => globalThis.__decisionIntegratedInstallation = ensureIntegratedInstall(vscode, context, {'
+    [IO.File]::AppendAllText((Join-Path $control 'integrated-install.js'), ([Environment]::NewLine +
+        'module.exports.ensureIntegratedInstall = (...args) => globalThis.__decisionIntegratedInstallation = ensureIntegratedInstall(...args);'), $utf8)
     Replace-One (Join-Path $control 'extension.js') '  activateIntegration(vscode, context, {' '  globalThis.__decisionIntegratedIntegration = activateIntegration(vscode, context, {'
     Replace-One (Join-Path $control 'panel.js') 'this.extensionUri = extensionUri;' 'this.extensionUri = extensionUri; globalThis.__decisionIntegratedPanel = this;'
     $renderer = Join-Path $control 'webview\decision-panel.js'
@@ -181,6 +185,9 @@ try {
             $start.Environment.Remove($name) | Out-Null
         }
         $start.Environment['LOCALAPPDATA'] = $localState
+        # The test registers its bundled local marketplace. Codex also schedules
+        # background catalog refreshes, which can outlive the disposable host.
+        $start.Environment['GIT_ALLOW_PROTOCOL'] = 'file'
         if ($Native) {
             $start.Environment['CODEX_HOME'] = $nativeCodex
             $start.Environment['USERPROFILE'] = $nativeHome

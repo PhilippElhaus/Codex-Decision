@@ -43,12 +43,9 @@ pub fn counters_conflict(stats: &Value, health: &Value) -> bool {
     ];
     if health["counter_scheme"] != 1
         || !request_outcomes_covered(health)
-        || required.iter().any(|name| {
-            health[*name].as_u64().is_none()
-                || health["partial_counters"]
-                    .as_array()
-                    .is_some_and(|names| names.iter().any(|value| value == name))
-        })
+        || required
+            .iter()
+            .any(|name| health[*name].as_u64().is_none() || partial(name))
     {
         return false;
     }

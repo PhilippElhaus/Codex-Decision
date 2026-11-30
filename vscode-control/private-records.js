@@ -31,7 +31,8 @@ async function validateSessionPath(directory) {
 
 // A single opened handle supplies the bytes and identity. Journals and their
 // backups additionally require the writer's private, singly linked inode.
-async function readFileRecord(filename, limit, { strict = false, range = null } = {}) {
+async function readFileRecord(filename, limit, { strict = false, range = null,
+  unsafeMessage = "Unsafe Decision private record" } = {}) {
   if (!path.isAbsolute(filename) || !Number.isSafeInteger(limit) || limit < 1 || limit > 8 * 1024 * 1024) {
     throw new Error("Invalid Decision record scope");
   }
@@ -43,25 +44,36 @@ async function readFileRecord(filename, limit, { strict = false, range = null } 
     const check = details => {
       if (!details.isFile() || details.isSymbolicLink?.() || !range && details.size > limit ||
           strict && (details.nlink !== 1 || process.platform !== "win32" &&
-            (details.uid !== process.getuid() || details.mode & 0o077))) throw new Error("Unsafe Decision private record");
+            (details.uid !== process.getuid() || details.mode & 0o077))) throw new Error(unsafeMessage);
     };
     check(await fs.lstat(filename));
     file = await fs.open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
     const details = await file.stat(); check(details);
-    const bytes = Buffer.alloc(range ? range.length : limit + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await file.read(bytes, length, bytes.length - length, (range?.position || 0) + length);
-      if (!bytesRead) break;
-      length += bytesRead;
+    let bytes = await readFileRange(file, range?.length ?? details.size + 1, range?.position ?? 0);
+    if (!range && bytes.length > details.size && bytes.length <= limit) {
+      // A writer appended after stat. Finish reading the same handle up to the limit.
+      const tail = await readFileRange(file, limit + 1 - bytes.length, bytes.length);
+      if (bytes.length + tail.length > limit) throw new Error(unsafeMessage);
+      bytes = Buffer.concat([bytes, tail]);
     }
-    if (!range && length > limit) throw new Error("Unsafe Decision private record");
-    return { bytes: bytes.subarray(0, length), size:details.size,
+    if (!range && bytes.length > limit) throw new Error(unsafeMessage);
+    return { bytes, size:details.size,
       fingerprint: `${filename}:${details.dev}:${details.ino}:${details.mtimeMs}:${details.ctimeMs}:${details.size}` };
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
   } finally { await file?.close(); }
+}
+
+async function readFileRange(file, length, position) {
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await file.read(buffer, offset, length - offset, position + offset);
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
 }
 
 function parseUniqueJson(source) {
@@ -135,4 +147,4 @@ function parseUnsignedJson(source, unsignedPath, safeIntegerPath = () => false) 
   return value;
 }
 
-module.exports = { readFileRecord, parseUniqueJson, parseUnsignedJson, validateStatsRecord, STATS_ACTIVITY_KEYS, validateDirectoryPath, validateSessionPath };
+module.exports = { readFileRecord, readFileRange, parseUniqueJson, parseUnsignedJson, validateStatsRecord, STATS_ACTIVITY_KEYS, validateDirectoryPath, validateSessionPath };

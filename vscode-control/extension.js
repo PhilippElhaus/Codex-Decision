@@ -14,7 +14,7 @@ const { readSessionWorkComplete } = require("./session-work");
 const { provider } = require("./providers");
 const {
   checkHealth, decisionSummary, defaultDataDirectory, estimateTokensSaved,
-  outcomeLine, readConfig, readEventCursor, readEventsSince,
+  outcomeLine, readEventCursor, readEventsSince,
   readApiKey, readProviderKeys, readProviderKeySnapshot, saveProviderSettings, writeSelection,
   completeRelevancePolicy,
   sessionDirectory, readSessionActivity, readRecentOutcomes, ensureSessionDefaults, describeHookActivity,
@@ -27,7 +27,7 @@ function emptyStats() {
 }
 
 function createController(dataDirectory) {
-  const state = { enabled: false, needsKey: false, mode: "replace", health: null, hookHealth: null, panelFault: null, configurationError: null, sessionPending: true, viewStartedAt: Date.now(), recent: null, history: [], stats: emptyStats(), classificationPulse: 0, eventSize: -1, eventCursor: null, checking: false, polling: null, viewId: null, sessionId: null, generation: 0, eventDirectory: null };
+  const state = { enabled: false, needsKey: false, mode: "replace", health: null, hookHealth: null, panelFault: null, configurationError: null, sessionPending: true, viewStartedAt: Date.now(), recent: null, history: [], stats: emptyStats(), classificationPulse: 0, eventSize: -1, eventCursor: null, polling: null, viewId: null, sessionId: null, generation: 0, eventDirectory: null };
   let selectionQueue = Promise.resolve();
   let viewBaseline = Promise.resolve();
   let entering = Promise.resolve();
@@ -154,22 +154,25 @@ function createController(dataDirectory) {
     return entering;
   }
 
+  function updateConnection(settings, providerKeys) {
+    const changed = state.provider !== settings.provider || state.model !== settings.model ||
+      state.fallbackEnabled !== settings.fallback_enabled ||
+      JSON.stringify(state.customProvider) !== JSON.stringify(settings.custom_provider) ||
+      JSON.stringify(state.providerKeys) !== JSON.stringify(providerKeys);
+    state.provider = settings.provider;
+    state.model = settings.model;
+    state.customProvider = settings.custom_provider;
+    state.fallbackEnabled = settings.fallback_enabled;
+    state.providerKeys = providerKeys;
+    return changed;
+  }
+
   async function sync({ checkConnection = true } = {}) {
     if (!state.sessionId) {
       try {
         const settings = await readSettings();
         const providerKeys = await readProviderKeys(dataDirectory(), settings.custom_provider);
-        if (state.provider !== settings.provider || state.model !== settings.model ||
-            state.fallbackEnabled !== settings.fallback_enabled ||
-            JSON.stringify(state.customProvider) !== JSON.stringify(settings.custom_provider) ||
-            JSON.stringify(state.providerKeys) !== JSON.stringify(providerKeys)) {
-          state.provider = settings.provider;
-          state.customProvider = settings.custom_provider;
-          state.model = settings.model;
-          state.fallbackEnabled = settings.fallback_enabled;
-          state.providerKeys = providerKeys;
-          if (checkConnection) void probe(true);
-        }
+        if (updateConnection(settings, providerKeys) && checkConnection) void probe(true);
         state.mode = settings.mode;
       } catch { state.configurationError = "Decision configuration could not be read"; }
       return;
@@ -193,24 +196,15 @@ function createController(dataDirectory) {
         ...(config.custom_provider ? { custom_provider: config.custom_provider } : {}),
       });
       if (generation !== state.generation) return;
-      const selected = config.enabled;
       const providerKeys = await readProviderKeys(dataDirectory(), settings.custom_provider);
       const alternate = settings.provider === "openai" ? "typesafe" : "openai";
       const needsKey = !providerKeys[settings.provider]?.hasKey &&
         !(settings.provider !== "custom" && settings.fallback_enabled && providerKeys[alternate].hasKey);
       if (generation !== state.generation) return;
-      const connectionChanged = state.provider !== settings.provider || state.model !== settings.model ||
-        state.fallbackEnabled !== settings.fallback_enabled ||
-        JSON.stringify(state.customProvider) !== JSON.stringify(settings.custom_provider) ||
-        JSON.stringify(state.providerKeys) !== JSON.stringify(providerKeys);
+      const connectionChanged = updateConnection(settings, providerKeys);
       state.configurationError = null;
-      state.enabled = selected;
+      state.enabled = config.enabled;
       state.mode = settings.mode;
-      state.provider = settings.provider;
-      state.customProvider = settings.custom_provider;
-      state.model = settings.model;
-      state.fallbackEnabled = settings.fallback_enabled;
-      state.providerKeys = providerKeys;
       const wasMissingKey = state.needsKey;
       state.needsKey = needsKey;
       if (state.needsKey) state.health = { ok: false, reason: "DECISION_KEY_MISSING" };
@@ -239,7 +233,6 @@ function createController(dataDirectory) {
       timeoutMs: Math.max(1, Math.min(budget, Math.floor(deadline - performance.now()))), signal: abort.signal,
     });
     const generation = state.generation;
-    state.checking = true;
     const task = (async () => {
       try {
         const settings = await readSettings();
@@ -262,14 +255,10 @@ function createController(dataDirectory) {
             ...(fallback.ok ? { fallback: true } : { fallbackAttempted: true }) };
         }
         if (!abort.signal.aborted && revision === probeRevision && generation === state.generation) {
-          state.provider = settings.provider;
-          state.customProvider = settings.custom_provider;
-          state.model = settings.model;
-          state.fallbackEnabled = settings.fallback_enabled;
-          state.providerKeys = providerKeys;
+          updateConnection(settings, providerKeys);
           state.health = result;
           state.needsKey = !providerKeys[settings.provider]?.hasKey &&
-            !(settings.provider !== "custom" && settings.fallback_enabled && providerKeys[alternate].hasKey);
+            !canFallback;
         }
       } catch {
         if (!abort.signal.aborted && revision === probeRevision && generation === state.generation) {
@@ -278,7 +267,6 @@ function createController(dataDirectory) {
       }
     })().finally(() => {
       if (probePromise === task) {
-        state.checking = false;
         probePromise = null;
         probeAbort = null;
         if (generation !== state.generation) void probe();
@@ -332,15 +320,13 @@ function createController(dataDirectory) {
     try { return await task; } finally { state.polling = null; }
   }
 
-  function saveSelection(change) {
+  function saveSelection(enabled) {
     const directory = activeDirectory();
     const sessionId = state.sessionId;
     const task = selectionQueue.then(async () => {
       // Establish the log cursor before a newly enabled hook can emit an outcome.
       await pollEvent();
-      const current = await readConfig(directory);
-      const next = change(current);
-      await writeSelection(directory, next.enabled);
+      await writeSelection(directory, enabled);
       if (state.sessionId === sessionId) await sync();
       return snapshot();
     });
@@ -411,9 +397,8 @@ function createController(dataDirectory) {
         });
         selectionQueue = task.catch(() => {});
         await task;
-        let keyLength = 0;
-        try { keyLength = (await readApiKey(dataDirectory(), selected)).length; } catch { /* optional key */ }
-        return { action: "saved", hasKey: (await readProviderKeys(directory))[selected]?.hasKey === true, keyLength, providerKeys: await readProviderKeys(directory) };
+        const { providerKeys, keyLength } = await readProviderKeySnapshot(directory, selected);
+        return { action: "saved", hasKey: providerKeys[selected]?.hasKey === true, keyLength, providerKeys };
       }
     } catch (error) {
       return { action: "error", message: error.message || "Decision settings failed" };
@@ -461,7 +446,7 @@ function createController(dataDirectory) {
     }
     if (request?.action === "setSelection" && typeof request.enabled === "boolean") {
       if (!state.sessionId) return snapshot();
-      return saveSelection(() => ({ enabled: request.enabled }));
+      return saveSelection(request.enabled);
     }
     await pollEvent();
     return snapshot();
@@ -592,17 +577,10 @@ function activate(context) {
   } });
   // Keep the panel available during installation and retry a failed bootstrap
   // after configuration repair instead of caching a rejected startup promise.
-  activateIntegration(vscode, context, {
-    dataDirectory: configuredDirectory,
-    ready: () => ensureIntegratedInstall(vscode, context, {
-      dataDirectory: configuredDirectory,
-    }),
-  });
+  const ready = () => ensureIntegratedInstall(vscode, context, { dataDirectory: configuredDirectory });
+  activateIntegration(vscode, context, { dataDirectory: configuredDirectory, ready });
   activateUpdates(vscode, context);
-  activateAssistance(vscode, context, { dataDirectory,
-    ready: () => ensureIntegratedInstall(vscode, context, {
-      dataDirectory: configuredDirectory,
-    }),
+  activateAssistance(vscode, context, { dataDirectory, ready,
     sessionDirectory: () => active?.state.sessionId ? active.activeDirectory() : null,
     sessionId: () => active?.state.sessionId || null });
 }

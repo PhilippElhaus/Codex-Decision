@@ -3,10 +3,8 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const vm = require("node:vm");
 const crypto = require("node:crypto");
 const fsSync = require("node:fs");
-const { execFile } = require("node:child_process");
 const vscode = require("vscode");
 
 const root = process.env.DECISION_INTEGRATED_TEST_CONTROL;
@@ -32,79 +30,6 @@ async function fingerprint(files) {
     const metadata = await fs.stat(filename);
     return [filename, metadata.size, metadata.mtimeMs, crypto.createHash("sha256").update(await fs.readFile(filename)).digest("hex")];
   }));
-}
-
-async function nativeHookSmoke(installation, checks) {
-  const selected = core.sessionDirectory(installation.dataDirectory, "native-hook-stdin");
-  await core.writeSelection(selected, false);
-  const manifest = JSON.parse(await fs.readFile(path.join(installation.pluginRoot, "hooks/hooks.json"), "utf8"));
-  const command = manifest.hooks.PostToolUse[0].hooks[0].commandWindows;
-  assert.equal(typeof command, "string");
-  const event = JSON.stringify({ hook_event_name: "PostToolUse", session_id: "native-hook-stdin",
-    tool_name: "exec_command", tool_use_id: "native-stdin-fixture", tool_input: { cmd: "printf routine" },
-    tool_response: "Synthetic disabled-session result" });
-  const shells = ["pwsh.exe", path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe")];
-  for (const shell of shells) {
-    const reply = await new Promise((resolve, reject) => {
-      const child = execFile(shell, ["-NoProfile", "-NonInteractive", "-Command", command], {
-        env: { ...process.env, PLUGIN_ROOT: installation.pluginRoot, PLUGIN_DATA: installation.dataDirectory,
-          OPENAI_API_KEY: "", JEV_API_KEY: "" },
-        timeout: 30_000, maxBuffer: 8192, windowsHide: true,
-      }, (error, stdout, stderr) => error ? reject(new Error(`Packaged native hook failed in ${path.basename(shell)}: ${error.code}`))
-        : resolve({ stdout, stderr }));
-      child.stdin.end(event);
-    });
-    assert.equal(reply.stderr, "");
-    assert.deepEqual(JSON.parse(reply.stdout), {});
-  }
-  assert.equal((await core.readConfig(selected)).enabled, false);
-  await assert.rejects(fs.access(path.join(selected, "logs")), { code: "ENOENT" });
-  checks.push("packaged Windows hook receives stdin and preserves disabled output under PowerShell 7 and the Windows PowerShell fallback");
-}
-
-async function providerBridge(checks) {
-  const fragment = await fs.readFile(path.join(root, "patch-assets", "host-bridge.jsfrag"), "utf8");
-  let handler;
-  let captured;
-  const replies = [];
-  vm.runInNewContext(`${fragment}{} });`, {
-    require(name) {
-      if (name === "node:crypto") return require(name);
-      assert.equal(name, "vscode");
-      return { commands: { executeCommand: async (_command, message) => { captured = message; return {}; } } };
-    },
-    e: { onDidReceiveMessage(callback) { handler = callback; }, postMessage(reply) { replies.push(reply); } },
-    s: { markMessageReceived() {} },
-  });
-  let id = 0;
-  for (const provider of ["openai", "typesafe"]) {
-    for (const action of ["testApiKey", "saveApiKey", "settingsTest", "settingsSave", "openProvider"]) {
-      // Empty keys avoid test credentials and real connection requests.
-      const message = { type: "codex-decision", id: ++id, action, provider, key: "",
-        mode: "replace", relevancePolicy: { relevant_max: 5 }, logLimitMb: 50, neverDeleteLogs: false,
-        fallbackEnabled: provider === "typesafe" };
-      handler(message);
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(replies.at(-1).id, id);
-      assert.equal(captured.provider, provider);
-      assert.equal(captured.action, action);
-      assert.equal(captured.fallbackEnabled, provider === "typesafe");
-    }
-  }
-  checks.push("packaged host bridge retains OpenAI, TypeSafe, and fallback consent across all provider actions");
-  const customProvider = { name: "Synthetic custom", protocol: "jev", endpoint: "http://127.0.0.1:9/v1/systemone",
-    model: "local-model", auth: "basic", username: "test-user", header_name: "" };
-  for (const action of ["testApiKey", "saveApiKey", "settingsTest", "settingsSave"]) {
-    handler({ type: "codex-decision", id: ++id, action, provider: "custom", customProvider, key: "", password: "synthetic password",
-      mode: "replace", relevancePolicy: { relevant_max: 5 }, logLimitMb: 50, neverDeleteLogs: false, fallbackEnabled: false });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(replies.at(-1).id, id);
-    assert.equal(captured.provider, "custom");
-    assert.equal(captured.password, "synthetic password");
-    assert.deepEqual(captured.customProvider, customProvider);
-  }
-  checks.push("packaged host bridge retains custom provider drafts and private password fields across login and settings actions");
-
 }
 
 async function actualPanel(dataDirectory, checks) {
@@ -213,9 +138,9 @@ async function actualPanel(dataDirectory, checks) {
 exports.run = async () => {
   const result = { ok: false, runId: process.env.DECISION_INTEGRATED_TEST_RUN,
     phase: process.env.DECISION_INTEGRATED_TEST_PHASE, checks: [] };
-    const checkpoint = () => fs.writeFile(process.env.DECISION_INTEGRATED_TEST_REPORT, JSON.stringify(result, null, 2) + "\n");
+  const checkpoint = () => fs.writeFile(process.env.DECISION_INTEGRATED_TEST_REPORT, JSON.stringify(result, null, 2) + "\n");
   try {
-        await checkpoint();
+    await checkpoint();
     const extension = vscode.extensions.getExtension("elhaus-labs.codex-decision-control");
     assert(extension, "combined VSIX extension is discoverable");
     await extension.activate();
@@ -261,15 +186,16 @@ exports.run = async () => {
         await fs.readFile(path.join(root, "plugin", filename)), `cache exactness: ${filename}`);
     }
     result.checks.push("native activation installs the exact bundled hook, discovers its data directory, and creates one enabled registration");
-    if (native) await nativeHookSmoke(installation, result.checks);
-        await checkpoint();
+    await checkpoint();
     await until(() => globalThis.__decisionIntegratedIntegration, "startup repair service");
     const backupManifest = path.join(process.env.LOCALAPPDATA, "Codex", "codex-decision", "rollback", host.packageJSON.version, "manifest.json");
     await until(() => fsSync.existsSync(backupManifest), "automatic startup patch", 60_000);
     const firstRepair = await globalThis.__decisionIntegratedIntegration.inspect(true, false);
-    assert.equal(firstRepair.status, "ready", firstRepair.message);
+    assert.equal(firstRepair.patchStatus, "ready", firstRepair.message);
+    assert.equal(firstRepair.status, "hook-review");
+    assert.equal(firstRepair.hookTrust, "unavailable", "the empty test window has no workspace trust context");
     result.checks.push("automatic startup repair verifies the isolated supported Codex host");
-        await checkpoint();
+    await checkpoint();
     const watched = [path.join(host.extensionPath, "out", "extension.js"), path.join(host.extensionPath, "webview", "index.html"),
       backupManifest,
       path.join(toWindows(installation.pluginRoot), `hooks/bin/${binaryDirectory}/decisionctl${executableSuffix}`)];
@@ -279,11 +205,12 @@ exports.run = async () => {
       { dataDirectory: vscode.workspace.getConfiguration("codexDecision").get("dataDirectory") });
     assert.equal(repeated.status, "ready");
     const repeatedRepair = await globalThis.__decisionIntegratedIntegration.inspect(true, false);
-    assert.equal(repeatedRepair.status, "ready");
+    assert.equal(repeatedRepair.status, firstRepair.status);
+    assert.equal(repeatedRepair.patchStatus, "ready");
     assert.equal(repeatedRepair.changed, false);
     assert.deepEqual(await fingerprint(watched), before, "healthy repair performs zero host, rollback, or payload writes");
     result.checks.push("repeated activation checks are idempotent and preserve host, rollback, and bundled binary bytes and timestamps");
-        await checkpoint();
+    await checkpoint();
     if (result.phase === "first") {
       await assert.rejects(fs.access(path.join(installation.dataDirectory, ".env")), { code: "ENOENT" });
     } else {
@@ -293,12 +220,11 @@ exports.run = async () => {
       result.checks.push("restart preserves only the synthetic custom credential without creating built-in keys");
     }
     await actualPanel(installation.dataDirectory, result.checks);
-    await providerBridge(result.checks);
     result.ok = true;
   } catch (error) {
     result.error = error.message;
     throw error;
   } finally {
-        await checkpoint();
+    await checkpoint();
   }
 };

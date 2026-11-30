@@ -24,7 +24,6 @@ class LatestDecisionProvider {
     this.pending = null;
     this.cache = {};
     this.rawCache = {};
-    this.rawTogglePending = false;
     this.rawToggle = null;
     this.lastMessage = "";
     this.lastActivity = "";
@@ -64,7 +63,7 @@ class LatestDecisionProvider {
         let selected, root;
         try { selected = this.dataDirectory(); root = this.rootDataDirectory(); } catch { return; }
         // A click on a stale panel must not enable capture for a newly selected thread.
-        const pendingScope = this.rawTogglePending && message.scope === this.rawToggle?.scope;
+        const pendingScope = this.rawToggle && message.scope === this.rawToggle.scope;
         if ((message.scope === this.generation || pendingScope) &&
             selected === this.directory && root === this.rootDirectory) {
           void this.setRawSkips(message.enabled);
@@ -103,7 +102,7 @@ class LatestDecisionProvider {
   }
 
   async refresh() {
-    if (!this.view?.visible || this.awaitingReady || this.rawTogglePending) return;
+    if (!this.view?.visible || this.awaitingReady || this.rawToggle) return;
     let directory, rootDirectory;
     let directoryFault = false;
     try { directory = this.dataDirectory(); rootDirectory = this.rootDataDirectory(); }
@@ -194,14 +193,13 @@ class LatestDecisionProvider {
     try { directory = this.dataDirectory(); rootDirectory = this.rootDataDirectory(); } catch { return; }
     if ((!directory && !rootDirectory) || !this.view?.visible) return;
     const view = this.view;
-    if (this.rawTogglePending) {
+    if (this.rawToggle) {
       if (directory === this.rawToggle.directory && rootDirectory === this.rawToggle.rootDirectory &&
           view === this.rawToggle.view) this.rawToggle.enabled = enabled;
       return;
     }
     const toggle = { directory, rootDirectory, view, scope: this.generation, enabled };
     this.rawToggle = toggle;
-    this.rawTogglePending = true;
     this.generation += 1;
     try {
       for (;;) {
@@ -219,7 +217,6 @@ class LatestDecisionProvider {
         } catch { /* The webview may have closed while saving. */ }
       }
     } finally {
-      this.rawTogglePending = false;
       this.rawToggle = null;
       this.lastActivity = "";
       void this.refresh();

@@ -1,7 +1,6 @@
 "use strict";
 
 const fs = require("node:fs/promises");
-const { constants } = require("node:fs");
 const path = require("node:path");
 const { validateSessionPath, validateDirectoryPath, readConfig, readSessionActivity, describeHookActivity } = require("./core");
 const {readFileRecord,parseUniqueJson} = require("./private-records");
@@ -30,10 +29,6 @@ function retentionIndex(row) {
 
 function parsePanelDecision(value) {
   if (!value || ![3, 4, 5, 6].includes(value.version)) throw new Error("Unsupported Decision panel decision");
-  return parseBatchDecision(value);
-}
-
-function parseBatchDecision(value) {
   const identifier = /^[a-f0-9]{32}$/;
   const integer = (number, limit = 2_000_000) => Number.isSafeInteger(number) && number >= 0 && number <= limit;
   const reasons = new Set(["protected", "budget_unjudged", "below_omit_cutoff", "exact_text",

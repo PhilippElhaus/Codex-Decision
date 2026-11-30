@@ -57,9 +57,8 @@ Lab-Control containers can have a nonexecutable `/tmp`. Keep ordinary data there
 The noninteractive Windows package check is documented in [builds](../docs/development/builds.md). Optional desktop checks launch isolated VS Code windows:
 
 ```powershell
-pwsh -NoProfile -File vscode-control/scripts/windows_integrated_smoke.ps1 `
-  -Vsix .local/submission/codex-decision-0.17.11.vsix -Distro Ubuntu
+pwsh -NoProfile -File vscode-control/scripts/windows_integrated_smoke.ps1 -Native
 pwsh -NoProfile -File vscode-control/scripts/windows_panel_smoke.ps1 -Distro Ubuntu
 ```
 
-Add `-Native` to the integrated check to select Windows execution. For optional WSL publication tests, set `CODEX_DECISION_TEST_WSL_DISTRO=Ubuntu` before running Node tests from Windows. Use isolated synthetic profiles; preserve installed extensions, keys, chats, and live runtime state.
+The integrated check selects the current VSIX and the installed Codex host. Use `-Vsix` or `-HostExtension` to select explicit inputs. To check the older Windows-hosted WSL launcher, omit `-Native` and pass a supported Windows host that also ships `bin/linux-x86_64/codex`. Remote WSL runs its own Linux extension host and has a separate deployment check. For optional WSL publication tests, set `CODEX_DECISION_TEST_WSL_DISTRO=Ubuntu` before running Node tests from Windows. Use isolated synthetic profiles and preserve installed extensions, keys, chats, and live runtime state.

@@ -7,8 +7,6 @@ use serde::{Serialize, Serializer};
 mod validation;
 use validation::streams;
 
-const MAX_PROJECTION: usize = 2_000_000;
-
 pub(super) fn lab_execute(event: &Value) -> bool {
     lab_action(event["tool_name"].as_str().unwrap_or("")) == Some("lab_session_execute")
         && event
@@ -78,33 +76,12 @@ pub(super) fn lab_view(body: &Value) -> Option<LabView> {
 }
 
 pub(super) fn lab_view_preparsed(body: &Value, parsed: Option<&Value>) -> Option<LabView> {
-    let object = body.as_object()?;
-    if !object.contains_key("content") {
-        return payload_view(object);
-    }
-    if !object
-        .keys()
-        .all(|key| matches!(key.as_str(), "content" | "structuredContent" | "isError"))
-        || object.get("isError").is_some_and(|value| value != false)
-    {
-        return None;
-    }
-    let content = object.get("content")?.as_array()?;
-    if content.len() != 1 {
-        return None;
-    }
-    let block = content[0].as_object()?;
-    if block.len() != 2 || block.get("type")? != "text" {
-        return None;
-    }
-    let parsed = parsed?;
-    if object
-        .get("structuredContent")
-        .is_some_and(|value| value != parsed)
-    {
-        return None;
-    }
-    payload_view(parsed.as_object()?)
+    let payload = if body.get("content").is_some() {
+        parsed?
+    } else {
+        body
+    };
+    payload_view(payload.as_object()?)
 }
 
 fn payload_view(payload: &serde_json::Map<String, Value>) -> Option<LabView> {
@@ -132,11 +109,6 @@ fn payload_view(payload: &serde_json::Map<String, Value>) -> Option<LabView> {
         stderr_start,
         stderr_end,
     })
-}
-
-fn physical_lines(text: &str) -> usize {
-    text.bytes().filter(|byte| *byte == b'\n').count()
-        + usize::from(!text.is_empty() && !text.ends_with('\n'))
 }
 
 struct LabMetadata<'a>(&'a serde_json::Map<String, Value>);

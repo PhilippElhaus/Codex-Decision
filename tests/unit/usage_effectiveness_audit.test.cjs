@@ -184,7 +184,7 @@ test("classification-only requests contribute usage and a recent retained-event 
   const root = await temporary(t), data = path.join(root, "data");
   await write(path.join(data, "sessions", sha(session), "logs/events.jsonl"), rollout(
     { status: "skip", reason: "choice_kept_full_output", requests: 1, elapsed_ms: 30, original_chars: 2000,
-      at: "2026-10-15T23:59:59Z", tool: "Bash", output_kind: "exact_content", api_usage: { input_tokens: 20, output_tokens: 3 } },
+      at: "2026-10-15T23:59:59Z", tool: "mcp__lab_control__lab_process_wait", output_kind: "exact_content", api_usage: { input_tokens: 20, output_tokens: 3 } },
     { status: "skip", reason: "choice_kept_full_output", requests: 1, elapsed_ms: 40, original_chars: 900,
       at: "2026-10-16T00:00:00Z", tool: "functions.exec", output_kind: "prose", api_usage: { input_tokens: 30, output_tokens: 4 } },
     { status: "skip", reason: "no_eligible_lines", requests: 1, elapsed_ms: 20, original_chars: 4000,
@@ -194,6 +194,7 @@ test("classification-only requests contribute usage and a recent retained-event 
       at: "invalid-private-date", tool: "Bash", api_usage: { input_tokens: 50, output_tokens: 6 } }));
   const result = await audit({ dataDirectory: data, observationDate: "2026-10-17", since: "2026-10-16T00:00:00Z" });
   assert.equal(result.retained_events.requests, 5);
+  assert.equal(result.retained_events.classification_only.tools.mcp__lab_control__lab_process_wait, 1);
   assert.equal(result.retained_events.api_input_tokens, 140);
   assert.equal(result.retained_events.api_output_tokens, 18);
   assert.equal(result.retained_events.usage_records, 4);

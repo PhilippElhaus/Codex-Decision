@@ -1,5 +1,4 @@
 //! Bound CLI inputs on the opened regular file, including files that grow.
-use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::Path;
 
@@ -8,19 +7,7 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     if path.is_symlink() {
         return Err(format!("linked input: {}", path.display()));
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options.open(path).map_err(|error| error.to_string())?;
+    let file = codex_decision::open_read_nofollow(path).map_err(|error| error.to_string())?;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     if !metadata.is_file() || codex_decision::is_link(&metadata) || metadata.len() > limit {
         return Err("invalid input size".into());

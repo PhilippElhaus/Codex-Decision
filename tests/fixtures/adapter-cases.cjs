@@ -6,7 +6,7 @@ const ids = { session_id:"11111111-1111-4111-8111-111111111111", process_id:"222
 const chunk = text => ({bytes_read:Buffer.byteLength(text),has_more:false,next_offset:Buffer.byteLength(text),reset:false,
   text,total_bytes:Buffer.byteLength(text),truncated_at_start:false});
 const foreground = source => ({duration_ms:20,exit_code:1,output_truncated:false,stderr:"",stdout:source,writable_layer_bytes:4096});
-const observation = source => ({duration_ms:20,exit_code:1,outcome_reason:"completed",...ids,running:false,
+const observation = source => ({duration_ms:20,exit_code:1,outcome_reason:"completed",process_duration_ms:120,...ids,running:false,
   stderr:chunk(""),stdout:chunk(source),terminal:true,wait_timed_out:false});
 const envelope = value => ({content:[{type:"text",text:JSON.stringify(value)}],isError:false,structuredContent:value});
 function projected(payload) {
@@ -69,8 +69,8 @@ cases.push({...ninjaBase,id:"lab-wait-ninja-mixed-prose",tool:"mcp__lab_control_
 cases.push({...base,id:"generic-mcp-ninja-disabled",tool:"mcp__synthetic__read_log",tool_input:{},command:"",lines:ninjaLines,
   task:"Report the final build status.",required_lines:[81],expect_full:true,expected_calls:0,expected_skip:"mcp_replacement_disabled"});
 for (const [id, state, valid] of [
-  ["lab-wait-running",{running:true,exit_code:-1,terminal:false,wait_timed_out:true},true],
-  ["lab-wait-unknown",{running:false,exit_code:-1,terminal:false,wait_timed_out:false},true],
+  ["lab-wait-running",{running:true,exit_code:-1,terminal:false,wait_timed_out:true,process_duration_ms:null},true],
+  ["lab-wait-unknown",{running:false,exit_code:-1,terminal:false,wait_timed_out:false,process_duration_ms:null},true],
   ["lab-wait-contradictory",{running:true,exit_code:7,terminal:true,wait_timed_out:false},false],
   ["lab-wait-terminal-timeout",{running:false,exit_code:7,terminal:true,wait_timed_out:true},false],
 ]) {

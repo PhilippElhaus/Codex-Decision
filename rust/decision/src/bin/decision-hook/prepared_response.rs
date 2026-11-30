@@ -4,6 +4,13 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
+pub(super) const MAX_PROJECTION: usize = 2_000_000;
+
+pub(super) fn physical_lines(text: &str) -> usize {
+    text.bytes().filter(|byte| *byte == b'\n').count()
+        + usize::from(!text.is_empty() && !text.ends_with('\n'))
+}
+
 pub(super) struct PreparedResponse<'a> {
     event: &'a Value,
     projections: ProjectionCache<'a>,
@@ -140,15 +147,32 @@ impl<'a> Envelope<'a> {
     }
 }
 
+// Both projections accept a single, unannotated text block. When a structured
+// copy is present it must exactly match the text, including all metadata.
 pub(super) fn decode_envelope(body: &Value) -> Option<Value> {
-    let content = body.get("content")?.as_array()?;
-    if content.len() != 1 || content[0]["type"] != "text" {
+    let object = body.as_object()?;
+    let [block] = object.get("content")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let block = block.as_object()?;
+    if block.len() != 2
+        || block.get("type")? != "text"
+        || object.get("isError").is_some_and(|value| value != false)
+        || !object
+            .keys()
+            .all(|key| matches!(key.as_str(), "content" | "structuredContent" | "isError"))
+    {
         return None;
     }
-    let text = content[0]["text"].as_str()?;
-    (text.len() <= 4_000_000)
-        .then(|| strict_json::parse(text.as_bytes()).ok())
-        .flatten()
+    let text = block.get("text")?.as_str()?;
+    if text.len() > 4_000_000 {
+        return None;
+    }
+    let parsed = strict_json::parse(text.as_bytes()).ok()?;
+    object
+        .get("structuredContent")
+        .is_none_or(|copy| copy == &parsed)
+        .then_some(parsed)
 }
 
 #[cfg(test)]

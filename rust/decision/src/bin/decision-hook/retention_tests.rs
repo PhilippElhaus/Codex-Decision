@@ -11,7 +11,9 @@ fn retention_removes_oldest_private_records_with_stable_path_ties() {
         .map(|(id, age)| {
             let path = folder.join(format!("receipt-{}.json", id.to_string().repeat(32)));
             write_private(&path, b"1234567890", false).unwrap();
-            File::open(&path)
+            File::options()
+                .write(true)
+                .open(&path)
                 .unwrap()
                 .set_modified(now - Duration::from_secs(age))
                 .unwrap();
