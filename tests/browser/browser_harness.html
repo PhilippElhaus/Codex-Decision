@@ -313,6 +313,11 @@
       });
       await until(() => root.style.display === "block" && rect().left >= anchor().right + 1 &&
         rect().right <= model().left - 1, "Decision returns when the toolbar controls return");
+      accessControl.dataset.composerNavigationTarget = "permissions";
+      accessControl.textContent = "Ask for approval";
+      await until(() => root.style.display === "block" && rect().left >= anchor().right + 1 &&
+        rect().right <= model().left - 1, "Decision anchors to the default permissions control without a legacy label or shield");
+      delete accessControl.dataset.composerNavigationTarget;
       accessControl.setAttribute("aria-label", "Full access");
       modelControl.setAttribute("aria-label", "GPT-6 Sol model");
       accessControl.innerHTML = '<svg width="22" height="22" aria-hidden="true"><path d="M11 1 L20 5 L18 16 L11 21 L4 16 L2 5 Z" fill="currentColor"/></svg>';

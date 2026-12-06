@@ -564,6 +564,8 @@
   function findAnchor() {
     if (!document.body) return null;
     const buttons = toolbarButtons();
+    const permissions = buttons.find((element) => element.dataset.composerNavigationTarget === "permissions");
+    if (permissions) return { element: permissions, rect: visibleRect(permissions) };
     const named = buttons.find((element) => /\b(Full access|Workspace write|Read-only)\b/i.test(controlName(element)));
     if (named) return { element: named, rect: visibleRect(named) };
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -746,7 +748,7 @@
       if (records.some((record) => !root?.contains(record.target) && !setup?.contains(record.target))) schedulePosition();
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true,
-      attributes: true, attributeFilter: ["class", "style", "hidden", "aria-label"] });
+      attributes: true, attributeFilter: ["class", "style", "hidden", "aria-label", "data-composer-navigation-target"] });
     schedulePosition();
     window.addEventListener("resize", schedulePosition);
     window.addEventListener("scroll", schedulePosition, true);
