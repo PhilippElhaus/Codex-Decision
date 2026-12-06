@@ -34,9 +34,38 @@ pub(super) fn config(pem: &str) -> Result<Option<Arc<ClientConfig>>, String> {
     if roots.is_empty() {
         return Err(invalid());
     }
-    Ok(Some(Arc::new(
-        ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )))
+    client_config(roots).map(|config| Some(Arc::new(config)))
+}
+
+fn client_config(roots: RootCertStore) -> Result<ClientConfig, String> {
+    // ureq's normal public connections keep their own provider. Use the
+    // hybrid-capable provider only for connections with explicit private trust.
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    Ok(ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "invalid custom provider TLS configuration".to_owned())?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::{NamedGroup, SignatureScheme};
+
+    #[test]
+    fn custom_tls_prefers_hybrid_and_verifies_ml_dsa() {
+        let config = client_config(RootCertStore::empty()).unwrap();
+        let provider = config.crypto_provider();
+        assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
+        assert!(provider
+            .kx_groups
+            .iter()
+            .any(|group| group.name() == NamedGroup::X25519));
+        let schemes = provider
+            .signature_verification_algorithms
+            .supported_schemes();
+        assert!(schemes.contains(&SignatureScheme::ML_DSA_65));
+        assert!(schemes.contains(&SignatureScheme::ML_DSA_87));
+    }
 }

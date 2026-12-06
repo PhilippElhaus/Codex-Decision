@@ -19,6 +19,10 @@ If the server resolves a model alias, enter the exact returned model in **Respon
 
 For a private HTTPS service, paste its public CA certificate in PEM format into **CA certificate (optional)**. The certificate applies only to that custom connection. Decision still verifies the server certificate and hostname. Leave the field empty to use normal public certificate trust. Only public certificate blocks are accepted, with a maximum total size of 16 KiB. The certificate text is stored with the connection in shared settings. Configure the connection in each runtime; Windows and WSL keep separate data stores. No certificate-file path is needed. Changing this certificate requires fresh credentials when authentication is enabled.
 
+Custom connections with explicit CA trust support ML-DSA certificates and
+prefer hybrid X25519MLKEM768 key exchange. After a private CA rotation,
+replace the saved public CA and test the connection before saving it.
+
 Choose an authentication method:
 
 | Authentication | Fields |
