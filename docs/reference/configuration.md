@@ -13,7 +13,7 @@ The session configuration uses schema 5. Shared settings use schema 4. [config.e
 | `fallback_enabled` | `false` | Permit one complete retry with the other built-in provider |
 | `min_chars` | `256` | Minimum output size in UTF-8 bytes |
 | `max_chars` | `2000000` | Maximum output size in UTF-8 bytes |
-| `timeout_seconds` | `3.0` | Request timeout, bounded by the hook deadline |
+| `timeout_seconds` | `3.0` | Per-request timeout. For tool-output evaluation through a custom provider, the default allows six seconds. Non-default values and the overall hook deadline still apply. |
 | `allow_mcp_replacement` | `false` | Permit eligible generic MCP replacement after local checks |
 | `log_limit_mb` | `50` | Managed per-session log retention budget |
 | `never_delete_logs` | `false` | Preserve history; bounded telemetry stops when full |

@@ -246,7 +246,7 @@ fn process_event_once(
             &agent,
             &request,
             &connection,
-            config.timeout.min(remaining()?.as_secs_f64()),
+            config.evaluation_timeout().min(remaining()?.as_secs_f64()),
             classification,
         )
         .map_err(|error| {
@@ -324,7 +324,7 @@ fn process_event_once(
             &agent,
             &batch.request,
             &connection,
-            config.timeout.min(remaining()?.as_secs_f64()),
+            config.evaluation_timeout().min(remaining()?.as_secs_f64()),
             |response| relevance_answers(&batch, response),
         )
         .map_err(|error| {

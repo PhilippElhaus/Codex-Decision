@@ -245,6 +245,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   let retryTimer = null;
   let retryCount = 0;
   let reportedFailure = null;
+  let awaitingWorkspace = false;
   let panelRestored = false;
   const configuration = () => vscode.workspace.getConfiguration("codexDecision");
   function notify(method, message, actions, selected) {
@@ -292,7 +293,10 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         if (disposed || result.status === "unsupported-platform") return result;
         const hookTrust = await checkTrust(vscode, installation);
         if (disposed) return;
+        awaitingWorkspace = hookTrust === "no-workspace";
+        const needsReview = hookTrust !== "trusted" && !awaitingWorkspace;
         const trustNotice = hookTrust === "trusted" ? "Decision PostToolUse is trusted and enabled."
+          : awaitingWorkspace ? "Decision PostToolUse trust has not been checked because no workspace folder is selected."
           : hookTrust === "unavailable" ? "Decision could not verify PostToolUse for this workspace. Open /hooks in this Codex window to check its status."
           : `Decision PostToolUse is ${hookTrust}. Open /hooks in this Codex window to review, trust, and enable the hook, then start a new thread.`;
         report(`Codex ${result.version}: Decision UI patch ${result.status}${result.changed ? ` (${result.action})` : ""}. ${trustNotice}`);
@@ -313,15 +317,15 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         const patchNotice = result.changed ? "The Decision UI patch was repaired. Reload VS Code to activate it."
           : result.status === "ready" ? "The Decision UI patch is verified." : "The Decision UI patch needs repair.";
         const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice + " " + trustNotice;
-        if (manual || result.changed || (hookTrust !== "trusted" && reportedFailure !== message)) {
+        if (manual || result.changed || (needsReview && reportedFailure !== message)) {
           const actions = result.changed ? ["Reload Window"] : result.status !== "ready" ? ["Repair Integration"] : [];
-          notify(hookTrust === "trusted" ? "showInformationMessage" : "showWarningMessage", message, actions, (selected) => {
+          notify(needsReview ? "showWarningMessage" : "showInformationMessage", message, actions, (selected) => {
             if (selected === "Reload Window") return vscode.commands.executeCommand("workbench.action.reloadWindow");
             if (selected === "Repair Integration") schedule(true);
           });
         }
-        reportedFailure = hookTrust === "trusted" ? null : message;
-        return { ...result, status: result.status === "ready" && hookTrust !== "trusted" ? "hook-review" : result.status,
+        reportedFailure = needsReview ? message : null;
+        return { ...result, status: result.status === "ready" && needsReview ? "hook-review" : result.status,
           patchStatus: result.status, hookTrust, ...(panelRecoveryFailed ? { panelRecoveryFailed } : {}) };
       } catch (error) {
         if (disposed) return;
@@ -367,6 +371,11 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
       if (!disposed && (manual || configuration().get("autoRepairIntegration", true) !== false)) void inspect(true, manual);
     }, manual ? 0 : 500);
   }
+  const recheckWorkspace = () => { if (awaitingWorkspace) schedule(); };
+  for (const listener of [
+    vscode.workspace.onDidChangeWorkspaceFolders?.(recheckWorkspace),
+    vscode.window.onDidChangeActiveTextEditor?.(recheckWorkspace),
+  ]) if (listener) context.subscriptions.push(listener);
   context.subscriptions.push(output,
     vscode.commands.registerCommand("codexDecision.checkIntegration", () => inspect(false, true)),
     vscode.commands.registerCommand("codexDecision.repairIntegration", () => inspect(true, true)),
@@ -380,5 +389,4 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   schedule();
   return { inspect };
 }
-
 module.exports = { activateIntegration, runIntegration, patchStatus, failureMessage };

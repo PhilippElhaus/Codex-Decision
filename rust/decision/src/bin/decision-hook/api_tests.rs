@@ -129,7 +129,7 @@ fn health_lock_wait_reduces_the_actual_request_timeout() {
     unlocker.join().unwrap();
     server.join().unwrap();
     assert!(accepted.load(Ordering::SeqCst));
-    assert_eq!(result.unwrap_err(), "Decision request failed");
+    assert_eq!(result.unwrap_err(), "Decision request timed out");
     let health: Value =
         serde_json::from_slice(&fs::read(data.join("logs/hook-health.json")).unwrap()).unwrap();
     assert_eq!(health["api_requests"], 1);

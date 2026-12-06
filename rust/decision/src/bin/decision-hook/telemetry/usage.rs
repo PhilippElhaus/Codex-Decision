@@ -268,6 +268,7 @@ fn error_code(error: &str) -> &'static str {
         "hook deadline" => "hook_deadline",
         "missing credential" => "missing_credential",
         "Decision request failed" => "request_failed",
+        "Decision request timed out" => "request_timeout",
         "Decision response read failed" => "response_read_failed",
         "Decision response too large" => "response_too_large",
         "invalid decision response" => "invalid_json",

@@ -51,9 +51,10 @@ async function inspectHookTrust(vscode, installation) {
     const folders = vscode.workspace.workspaceFolders;
     const folder = (editor && vscode.workspace.getWorkspaceFolder?.(editor)) ??
       (folders?.length === 1 ? folders[0] : undefined);
-    if (!folder?.uri.fsPath || !/^codex-decision@[A-Za-z0-9_-]+$/.test(pluginId) || !decisionctl || !codex) {
+    if (!/^codex-decision@[A-Za-z0-9_-]+$/.test(pluginId) || !decisionctl || !codex) {
       return "unavailable";
     }
+    if (!folder?.uri.fsPath) return "no-workspace";
     const override = vscode.workspace.getConfiguration("chatgpt").get("cliExecutable");
     const executable = typeof override === "string" && override.trim() ? override : codex;
     const cwd = await convert(folder.uri.fsPath);

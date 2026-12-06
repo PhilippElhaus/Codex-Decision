@@ -192,8 +192,8 @@ exports.run = async () => {
     await until(() => fsSync.existsSync(backupManifest), "automatic startup patch", 60_000);
     const firstRepair = await globalThis.__decisionIntegratedIntegration.inspect(true, false);
     assert.equal(firstRepair.patchStatus, "ready", firstRepair.message);
-    assert.equal(firstRepair.status, "hook-review");
-    assert.equal(firstRepair.hookTrust, "unavailable", "the empty test window has no workspace trust context");
+    assert.equal(firstRepair.status, "ready");
+    assert.equal(firstRepair.hookTrust, "no-workspace", "the empty test window has no workspace trust context");
     result.checks.push("automatic startup repair verifies the isolated supported Codex host");
     await checkpoint();
     const watched = [path.join(host.extensionPath, "out", "extension.js"), path.join(host.extensionPath, "webview", "index.html"),

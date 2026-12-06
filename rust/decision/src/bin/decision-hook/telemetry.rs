@@ -46,6 +46,7 @@ pub(super) fn safe_hook_error(error: &str) -> &'static str {
         "missing credential" => "missing credential",
         "hook deadline" => "hook deadline",
         "Decision request failed" => "Decision request failed",
+        "Decision request timed out" => "Decision request timed out",
         "Decision response read failed" => "Decision response read failed",
         "Decision response too large" => "Decision response too large",
         "invalid decision response" => "invalid decision response",

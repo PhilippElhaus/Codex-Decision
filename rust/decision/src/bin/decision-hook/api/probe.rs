@@ -1,7 +1,6 @@
 //! Run a synthetic connection check without loading or writing saved settings.
 use super::*;
 use codex_decision::provider::{encode_request_for, valid_builtin_key, CustomProvider, Provider};
-use std::error::Error;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,7 +48,8 @@ fn result(draft: Draft) -> Result<Value, String> {
             return Err(http_reason(response.status(), response))
         }
         Ok(_) => return Err("DECISION_NETWORK_ERROR".into()),
-        Err(error) => return Err(network_reason(error.as_ref()).into()),
+        Err(error) if is_timeout(error.as_ref()) => return Err("DECISION_TIMEOUT".into()),
+        Err(_) => return Err("DECISION_NETWORK_ERROR".into()),
     };
     let bytes = body(response, 262_144).ok_or("DECISION_INVALID_RESPONSE")?;
     let wire = strict_json::parse(&bytes).map_err(|_| "DECISION_INVALID_RESPONSE")?;
@@ -122,22 +122,6 @@ fn http_reason(status: u16, response: ureq::Response) -> String {
         }
     }
     format!("DECISION_HTTP_{status}")
-}
-
-fn network_reason(error: &(dyn Error + 'static)) -> &'static str {
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
-            matches!(
-                error.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            )
-        }) {
-            return "DECISION_TIMEOUT";
-        }
-        cause = error.source();
-    }
-    "DECISION_NETWORK_ERROR"
 }
 
 pub(crate) fn run() {

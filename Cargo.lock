@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "codex-decision"
-version = "0.17.12"
+version = "0.17.13"
 dependencies = [
  "chrono",
  "libc",

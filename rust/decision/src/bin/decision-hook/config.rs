@@ -25,6 +25,18 @@ pub(super) struct Config {
 }
 
 impl Config {
+    // The integrated control writes the contract's three-second default to
+    // session files. A custom gateway may add an upstream hop. Give that
+    // default more room without changing explicit non-default session limits
+    // or the hook's overall deadline.
+    pub(super) fn evaluation_timeout(&self) -> f64 {
+        if self.provider == codex_decision::provider::Provider::Custom && self.timeout == 3.0 {
+            6.0
+        } else {
+            self.timeout
+        }
+    }
+
     pub(super) fn actual_model(&self) -> &str {
         self.custom_provider
             .as_ref()

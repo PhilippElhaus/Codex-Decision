@@ -53,7 +53,7 @@ test("trust inspection uses the selected workspace, runtime, registration, and e
   } });
   assert.equal(await inspectHookTrust(vscode, installation), "modified");
   vscode.workspace.workspaceFolders.push({ uri: { fsPath: "D:\\other" } });
-  assert.equal(await inspectHookTrust(vscode, installation), "unavailable");
+  assert.equal(await inspectHookTrust(vscode, installation), "no-workspace");
   vscode.window.activeTextEditor = { document: { uri: {} } };
   vscode.workspace.getWorkspaceFolder = () => vscode.workspace.workspaceFolders[0];
   assert.equal(await inspectHookTrust(vscode, installation), "modified");

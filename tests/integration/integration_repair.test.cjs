@@ -281,6 +281,21 @@ test("activation waits for bundled plugin installation and restores the panel th
   } finally { extension.dispose(); }
 });
 
+test("no selected workspace defers hook trust without a startup warning", async () => {
+  const setup = fixture(["ready", "ready"]);
+  const extension = extensionFixture(setup, Promise.resolve({ status: "ready" }), undefined,
+    { checkTrust: async () => "no-workspace" });
+  try {
+    const automatic = await extension.integration.inspect(true, false);
+    assert.equal(automatic.status, "ready");
+    assert.equal(automatic.hookTrust, "no-workspace");
+    assert.equal(extension.notifications.length, 0);
+    assert.match(extension.log.at(-1), /no workspace folder is selected/);
+    await extension.commands.get("codexDecision.checkIntegration")();
+    assert.match(extension.notifications.at(-1)[0], /trust has not been checked/);
+  } finally { extension.dispose(); }
+});
+
 async function completesWithoutDismissal(operation) {
   let timer;
   try {

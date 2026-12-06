@@ -3,6 +3,9 @@ use super::*;
 use codex_decision::provider::CustomProvider;
 use std::io::{BufRead, BufReader};
 
+#[path = "custom_timeout.rs"]
+mod timeout;
+
 type CapturedRequests = Vec<(Value, Vec<String>)>;
 type CustomServer = (
     String,
@@ -11,6 +14,10 @@ type CustomServer = (
 );
 
 fn custom_server(protocol: &str, invalid: &str) -> CustomServer {
+    custom_server_with_delay(protocol, invalid, Duration::ZERO)
+}
+
+fn custom_server_with_delay(protocol: &str, invalid: &str, delay: Duration) -> CustomServer {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
@@ -67,12 +74,15 @@ fn custom_server(protocol: &str, invalid: &str) -> CustomServer {
             }
             .to_string();
             captured.push((request, headers));
-            write!(
+            std::thread::sleep(delay);
+            let sent = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
                 response.len()
-            )
-            .unwrap();
+            );
+            if delay.is_zero() {
+                sent.unwrap();
+            }
         }
         captured
     });

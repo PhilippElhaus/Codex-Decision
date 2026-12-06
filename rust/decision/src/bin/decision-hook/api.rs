@@ -138,6 +138,7 @@ fn evaluate_prepared_inner<T>(
         )
         .map_err(|error| match error.as_str() {
             "Decision request failed"
+            | "Decision request timed out"
             | "Decision response read failed"
             | "Decision response too large" => EvaluationFailure::provider(error),
             _ => EvaluationFailure::from(error),
@@ -230,6 +231,7 @@ fn send_request(
             }
             response
         }
+        Err(error) if is_timeout(error.as_ref()) => return Err("Decision request timed out".into()),
         Err(_) => return Err("Decision request failed".into()),
     };
     let mut body = Vec::new();
@@ -238,7 +240,13 @@ fn send_request(
         .take(1_000_001)
         .read_to_end(&mut body);
     outcome.response_bytes = body.len();
-    read.map_err(|_| "Decision response read failed")?;
+    read.map_err(|error| {
+        if is_timeout(&error) {
+            "Decision request timed out"
+        } else {
+            "Decision response read failed"
+        }
+    })?;
     if body.len() > 1_000_000 {
         return Err("Decision response too large".into());
     }
@@ -263,6 +271,22 @@ fn post(
         Ok(response) | Err(ureq::Error::Status(_, response)) => Ok(response),
         Err(ureq::Error::Transport(error)) => Err(Box::new(error)),
     }
+}
+
+fn is_timeout(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(error) = cause {
+        if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            )
+        }) {
+            return true;
+        }
+        cause = error.source();
+    }
+    false
 }
 
 #[cfg(test)]
