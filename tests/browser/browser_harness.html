@@ -1054,6 +1054,23 @@
       check(settingsScreen.querySelector("#codex-decision-settings-panel h2").textContent === "All sessions",
         "settings totals cover all sessions");
       settingsScreen.querySelector('button[aria-label="General"]').click();
+      settingsScreen.querySelector('button[aria-label="Voice"]').closest(".settings-item").remove();
+      const generalContent = document.createElement("main");
+      generalContent.innerHTML = "<h1>General</h1><p>General settings</p>";
+      settingsScreen.querySelector(".settings-content").replaceChildren(generalContent);
+      const settingsShortcut = () => settingsScreen.querySelector('[data-codex-decision-settings="true"]');
+      await until(() => settingsShortcut()?.closest(".settings-item")?.previousElementSibling?.textContent.trim() === "General",
+        "Decision remains visible when Codex omits the Voice tab");
+      check(settingsShortcut().querySelector('img[src$="decision-icon.png"]'), "the General fallback retains the Decision icon");
+      settingsShortcut().click();
+      await until(() => settingsScreen.querySelector("#codex-decision-settings-panel") &&
+        generalContent.style.display === "none", "the settings page opens without Voice");
+      settingsScreen.querySelector('button[aria-label="Configuration"]').click();
+      check(generalContent.style.display !== "none", "returning to a native tab restores its content");
+      settingsScreen.querySelector('button[aria-label="General"]').closest(".settings-item").remove();
+      await until(() => settingsShortcut()?.closest(".settings-item")?.previousElementSibling?.textContent.trim() === "Configuration" &&
+        settingsScreen.querySelectorAll('[data-codex-decision-settings="true"]').length === 1,
+        "Configuration alone still exposes one Decision entry");
       settingsScreen.style.display = "none";
       window.dispatchEvent(new MessageEvent("message", { data: {
         type: "codex-decision-reply", id: window.__jevHarnessHeldStatus.id,
@@ -1079,7 +1096,7 @@
     run().catch((error) => {
       const control = document.getElementById("codex-decision");
       const button = document.getElementById("codex-decision-button");
-      document.getElementById("results").textContent = JSON.stringify({ ok: false, error: error.message,
+      document.getElementById("results").textContent = JSON.stringify({ ok: false, error: error.message, stack: error.stack,
         composer: document.querySelector(".composer").getBoundingClientRect().width,
         accessRight: document.querySelector(".access").getBoundingClientRect().right,
         iconSrc: document.getElementById("codex-decision-connect-icon")?.getAttribute("src"),

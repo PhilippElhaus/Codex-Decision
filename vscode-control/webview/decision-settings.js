@@ -7,7 +7,7 @@
     output: "Check validated logs by line. Check unknown formats first. Keep diagnostics, completion evidence, and structured records.",
   };
   let active = false;
-  let openingVoice = false;
+  let openingNativeTab = false;
   let navItem = null;
   let navAnchor = null;
   let panel = null;
@@ -83,45 +83,59 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  function voiceTab() {
-    const settings = document.querySelector('nav[aria-label="Settings"]');
-    const candidates = settings
-      ? settings.querySelectorAll('button[aria-label="Voice"], [data-settings-panel-slug="voice"]')
-      : document.querySelectorAll('[role="tab"], a[href*="/settings/voice"]');
-    return [...candidates].find((item) =>
-      (item.getAttribute("aria-label") === "Voice" || item.textContent.trim() === "Voice") && visible(item)) || null;
+  function tabName(item) {
+    const slug = item.getAttribute("data-settings-panel-slug") ||
+      item.getAttribute("href")?.match(/\/settings\/([^/?#]+)/)?.[1];
+    return (slug || item.getAttribute("aria-label") || item.textContent).trim().toLowerCase();
   }
 
-  function navigationAnchor(voice) {
-    const settings = voice.closest('nav[aria-label="Settings"]');
-    if (!settings) return voice;
-    const neighbor = [...settings.querySelectorAll('button[aria-label], [data-settings-panel-slug]')]
-      .find((item) => item !== voice && ["Configuration", "General"].includes(item.getAttribute("aria-label")));
-    if (!neighbor) return voice;
-    let branch = voice;
+  function settingsTab() {
+    const settings = document.querySelector('nav[aria-label="Settings"]');
+    const candidates = settings
+      ? settings.querySelectorAll('button, a, [role="tab"], [data-settings-panel-slug]')
+      : document.querySelectorAll('a[href*="/settings/"], [role="tab"]');
+    for (const name of ["voice", "general", "configuration"]) {
+      for (const item of candidates) {
+        if (tabName(item) !== name || item.closest('[data-codex-decision-settings="true"]')) continue;
+        if (!settings && name !== "voice" && !item.hasAttribute("data-settings-panel-slug") &&
+            !item.getAttribute("href")?.includes("/settings/")) continue;
+        const tab = item.matches('button, a, [role="tab"]') ? item : item.querySelector('button, a, [role="tab"]');
+        if (tab && visible(tab)) return tab;
+      }
+    }
+    return null;
+  }
+
+  function navigationAnchor(tab) {
+    const settings = tab.closest('nav[aria-label="Settings"]');
+    if (!settings) return tab;
+    const neighbor = [...settings.querySelectorAll('button, a, [role="tab"]')]
+      .find((item) => item !== tab && ["configuration", "general", "voice"].includes(tabName(item)));
+    if (!neighbor) return tab.parentElement !== settings && tab.parentElement?.children.length === 1 ? tab.parentElement : tab;
+    let branch = tab;
     while (branch.parentElement && branch.parentElement !== settings &&
            !branch.parentElement.contains(neighbor)) branch = branch.parentElement;
     return branch;
   }
 
-  function nativeContent(voice) {
+  function nativeContent(tab) {
     if (hiddenContent?.isConnected) return hiddenContent;
     const heading = [...document.querySelectorAll("h1,h2")]
-      .find((item) => item.textContent.trim() === "Voice" && !voice.contains(item) && visible(item));
+      .find((item) => item.textContent.trim().toLowerCase() === tabName(tab) && !tab.contains(item) && visible(item));
     if (heading) {
       const main = heading.closest('main,[role="tabpanel"]');
-      if (main && !main.contains(voice)) return main;
+      if (main && !main.contains(tab)) return main;
       let branch = heading;
-      while (branch.parentElement && !branch.parentElement.contains(voice)) branch = branch.parentElement;
+      while (branch.parentElement && !branch.parentElement.contains(tab)) branch = branch.parentElement;
       if (branch !== heading) return branch;
     }
-    const content = voice.closest('.app-shell-left-panel')?.nextElementSibling;
-    if (content && !content.contains(voice) && visible(content)) {
+    const content = tab.closest('.app-shell-left-panel')?.nextElementSibling;
+    if (content && !content.contains(tab) && visible(content)) {
       const page = content.firstElementChild;
       return page && visible(page) ? page : content;
     }
     return [...document.querySelectorAll('main,[role="tabpanel"]')]
-      .find((item) => !item.contains(voice) && visible(item)) || null;
+      .find((item) => !item.contains(tab) && visible(item)) || null;
   }
 
   function request(action, payload = {}) {
@@ -600,14 +614,14 @@
 
   function sync() {
     if (pending && Date.now() >= pending.deadline) failRequest(pending.id);
-    const voice = voiceTab();
-    if (!voice) { active = false; restoreContent(); navAnchor?.remove(); navItem = null; navAnchor = null; return; }
-    const anchor = navigationAnchor(voice);
+    const tab = settingsTab();
+    if (!tab) { active = false; restoreContent(); navAnchor?.remove(); navItem = null; navAnchor = null; return; }
+    const anchor = navigationAnchor(tab);
     if (!navItem || !navAnchor || navAnchor.parentElement !== anchor.parentElement ||
         navAnchor.previousElementSibling !== anchor) {
       navAnchor?.remove();
-      navAnchor = anchor === voice ? voice.cloneNode(true) : anchor.cloneNode(true);
-      navItem = anchor === voice ? navAnchor : navAnchor.querySelector('button[aria-label="Voice"], [data-settings-panel-slug="voice"]');
+      navAnchor = anchor.cloneNode(true);
+      navItem = anchor === tab ? navAnchor : navAnchor.querySelectorAll("*")[[...anchor.querySelectorAll("*")].indexOf(tab)];
       if (!navItem) { navAnchor = null; return; }
       for (const element of [navAnchor, ...navAnchor.querySelectorAll("[id]")]) element.removeAttribute("id");
       navItem.removeAttribute("href");
@@ -615,21 +629,21 @@
       navItem.removeAttribute("data-state");
       navItem.removeAttribute("aria-current");
       navItem.removeAttribute("data-settings-panel-slug");
+      navAnchor.removeAttribute("data-settings-panel-slug");
       for (const element of navItem.querySelectorAll("[href]")) element.remove();
       navItem.setAttribute("data-codex-decision-settings", "true");
       navItem.setAttribute("aria-label", "Decision");
-      const label = [...navItem.querySelectorAll("*")].reverse().find((item) => item.textContent.trim() === "Voice");
+      const label = [...navItem.querySelectorAll("*")].reverse().find((item) => item.textContent.trim() === tab.textContent.trim());
       if (label) label.textContent = "Decision";
       else navItem.textContent = "Decision";
       const icon = navItem.querySelector("svg");
-      if (icon) {
-        const image = document.createElement("img");
-        image.src = "./assets/decision-icon.png";
-        image.alt = "";
-        image.setAttribute("aria-hidden", "true");
-        image.style.cssText = "width:16px;height:16px;object-fit:contain;flex:none";
-        icon.replaceWith(image);
-      }
+      const image = document.createElement("img");
+      image.src = "./assets/decision-icon.png";
+      image.alt = "";
+      image.setAttribute("aria-hidden", "true");
+      image.style.cssText = "width:16px;height:16px;object-fit:contain;flex:none";
+      if (icon) icon.replaceWith(image);
+      else navItem.prepend(image);
       for (const extra of navItem.querySelectorAll("svg")) extra.remove();
       navItem.setAttribute("aria-selected", "false");
       navItem.tabIndex = -1;
@@ -638,9 +652,9 @@
         if (!active) {
           active = true;
           createPanel();
-          openingVoice = true;
-          voiceTab()?.click();
-          openingVoice = false;
+          openingNativeTab = true;
+          try { settingsTab()?.click(); }
+          finally { openingNativeTab = false; }
           if (!request("settingsRead")) showMessage("Decision settings are unavailable.", "error");
         }
         schedule();
@@ -651,7 +665,7 @@
       anchor.insertAdjacentElement("afterend", navAnchor);
     }
     if (!active) return;
-    const native = nativeContent(voice);
+    const native = nativeContent(tab);
     if (!native) return;
     if (hiddenContent !== native) {
       restoreContent();
@@ -662,7 +676,7 @@
     if (native.style.display !== "none") native.style.display = "none";
     if (navItem.getAttribute("aria-selected") !== "true") navItem.setAttribute("aria-selected", "true");
     if (navItem.tabIndex !== 0) navItem.tabIndex = 0;
-    if (voice.getAttribute("aria-selected") === "true") voice.setAttribute("aria-selected", "false");
+    if (tab.getAttribute("aria-selected") === "true") tab.setAttribute("aria-selected", "false");
   }
 
   function schedule() {
@@ -673,8 +687,8 @@
 
   function start() {
     document.addEventListener("click", (event) => {
-      if (!active || openingVoice || event.target.closest('[data-codex-decision-settings="true"]')) return;
-      if (event.target.closest('nav[aria-label="Settings"] button,[role="tab"],a[href*="/settings/"]')) {
+      if (!active || openingNativeTab || event.target.closest('[data-codex-decision-settings="true"]')) return;
+      if (event.target.closest('nav[aria-label="Settings"] :is(button,a,[data-settings-panel-slug]),[role="tab"],a[href*="/settings/"]')) {
         active = false;
         restoreContent();
       }
