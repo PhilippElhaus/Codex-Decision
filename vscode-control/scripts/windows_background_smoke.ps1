@@ -70,7 +70,7 @@ try {
         if (-not (Test-Path -LiteralPath $filename -PathType Leaf)) { throw 'Background smoke input is missing.' }
     }
     $hostVersion = (Get-Content -LiteralPath (Join-Path $HostExtension 'package.json') -Raw | ConvertFrom-Json).version
-    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558')) { throw 'Background smoke requires a reviewed Codex host.' }
+    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703')) { throw 'Background smoke requires a reviewed Codex host.' }
     $report = Join-Path $repository ('.local\quality\windows-background-smoke-' + $hostVersion + '.json')
     if (-not $HostRollback) { $HostRollback = Join-Path $env:LOCALAPPDATA ('Codex\codex-decision\rollback\' + $hostVersion) }
     $taskRoot = Join-Path $temporary ('decision-background-' + $runId)
@@ -85,7 +85,14 @@ try {
         'out\extension.js' = 'a9cc6736cd2c2d22f6cf43fc5763d5f8a873e4f741f522b44a600b1926f4e627';
         'webview\assets\chunk-KS7C4IRE-c36c021bd659.js' = '10eb7db01b2e65ba9f977a219dfee663fb9ac23fd3dde7c127d0269202ea10e9'
     }
-    if ($hostVersion -eq '26.1117.31558') {
+    if ($hostVersion -eq '26.1123.101703') {
+        $originalHashes = @{
+            'out\extension.js' = 'c679ff4004db7b7f6c0bfc6a8323d73e6367255855d68b50219b27e0d0489d1c';
+            'webview\index.html' = '3c38bea43aa05ac58fbe51eba4d37c53c23b3d064c6d91142bae5faabd2ccac1';
+            'webview\assets\app-initial-65c3bdb8e3fb.js' = '6e27de7e7a8e871debbc2adbdd83d18816ab8873b395120295458deb1ca0a19f';
+            'webview\assets\app-initial-9a3ff6b52264.js' = '66dfafc0a794dfd5e80df7a8d6a20d6cbe861b051b99029c35d0d3575a63a11a'
+        }
+    } elseif ($hostVersion -eq '26.1117.31558') {
         $originalHashes = @{
             'out\extension.js' = '5ca585366d43ce982a2782424a5508d44ef713bf9176631ce5914ae2a1a0b347';
             'webview\index.html' = 'e01c8d7fc77a383621687b53041b24ea8081a3b6887a6e43ac687ad0fdc9e683';

@@ -33,7 +33,7 @@ pwsh -NoProfile -File vscode-control/scripts/windows_background_smoke.ps1 `
 
 Optional desktop checks launch isolated VS Code windows. Run them when an interactive check is authorized. Use [browser checks](browser.md) for background rendering validation. See [installation](../setup/installation.md) for trust and installed-hook verification.
 
-The background check supports reviewed host profiles `26.1007.21434`, `26.1021.22027`, `26.51021.22027`, `26.1111.21308`, and `26.1117.31558`. It copies verified originals into an isolated temporary profile. It checks native installation, restart and concurrent reuse, both PowerShell hook launchers, panel readers, MCP discovery, completion settings, measurement reporting, and exact patch apply/restore.
+The background check supports reviewed host profiles `26.1007.21434`, `26.1021.22027`, `26.51021.22027`, `26.1111.21308`, `26.1117.31558`, and `26.1123.101703`. It copies verified originals into an isolated temporary profile. It checks native installation, restart and concurrent reuse, both PowerShell hook launchers, panel readers, MCP discovery, completion settings, measurement reporting, and exact patch apply/restore.
 
 ## Publish and deploy
 

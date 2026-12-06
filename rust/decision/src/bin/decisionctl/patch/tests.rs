@@ -4,16 +4,9 @@ use super::*;
 
 #[test]
 fn pinned_patch_applies_updates_rejects_tampering_and_restores() {
-    patch_cycle(profiles::LEGACY);
-    patch_cycle(Spec::production("26.930.21537").unwrap().1);
-    patch_cycle(Spec::production("26.930.31730").unwrap().1);
-    patch_cycle(Spec::production("26.930.41038").unwrap().1);
-    patch_cycle(Spec::production("26.930.51102").unwrap().1);
-    patch_cycle(Spec::production("26.930.61225").unwrap().1);
-    patch_cycle(Spec::production("26.1002.51308").unwrap().1);
-    patch_cycle(Spec::production("26.1007.21434").unwrap().1);
-    patch_cycle(Spec::production("26.1021.22027").unwrap().1);
-    patch_cycle(Spec::production("26.51021.22027").unwrap().1);
+    for version in profiles::VERSIONS {
+        patch_cycle(Spec::production(version).unwrap().1);
+    }
 }
 
 fn patch_cycle(profile: profiles::Profile) {
@@ -24,8 +17,11 @@ fn patch_cycle(profile: profiles::Profile) {
         .join(format!("openai.chatgpt-{}", profile.version));
     let backup = directory.path().join("rollback");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let host = exact(&repo, "vscode-control/patch-assets/host-bridge.jsfrag").unwrap();
+    let (host_anchor, _) =
+        profiles::host_fragment(as_text(&host).unwrap().to_owned(), profile).unwrap();
     let source = BTreeMap::from([
-        (HOST, format!("prefix {HOST_ANCHOR} suffix").into_bytes()),
+        (HOST, format!("prefix {host_anchor} suffix").into_bytes()),
         (
             INDEX,
             format!("<html>{}</html>", profile.index_anchor).into_bytes(),
@@ -114,20 +110,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
     let host = as_text(&exact(&repo, "vscode-control/patch-assets/host-bridge.jsfrag").unwrap())
         .unwrap()
         .to_owned();
-    for version in [
-        VERSION,
-        "26.930.21537",
-        "26.930.31730",
-        "26.930.41038",
-        "26.930.51102",
-        "26.930.61225",
-        "26.1002.51308",
-        "26.1007.21434",
-        "26.1021.22027",
-        "26.51021.22027",
-        "26.1111.21308",
-        "26.1117.31558",
-    ] {
+    for &version in profiles::VERSIONS {
         let fragment =
             profiles::route_fragment(route.clone(), Spec::production(version).unwrap().1);
         for (pathname, kind, session) in [
@@ -146,6 +129,8 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "let AY={},iY={useContext:()=>({location:{pathname}})},xJ=()=>{},JJ=()=>true;"
             } else if version == "26.1117.31558" {
                 "let rY={},AJ={useContext:()=>({location:{pathname}})},qq=()=>{},bJ=()=>true;"
+            } else if version == "26.1123.101703" {
+                "let dY={},RJ={useContext:()=>({location:{pathname}})},tJ=()=>{},OJ=()=>true;"
             } else if ["26.1021.22027", "26.51021.22027"].contains(&version) {
                 "let ai={},K={useContext:()=>({location:{pathname}})},c=()=>{},Dt=()=>true;"
             } else if version == "26.1002.51308" {
@@ -167,6 +152,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "26.1021.22027" | "26.51021.22027" => "W",
                 "26.1111.21308" => "YJ",
                 "26.1117.31558" => "xJ",
+                "26.1123.101703" => "kJ",
                 "26.930.51102" | "26.930.61225" => "nq",
                 _ => "JG",
             };
@@ -229,13 +215,15 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
 }
 
 #[test]
-fn november_17_host_bridge_replies_to_the_bound_webview() {
+fn november_host_bridges_reply_to_the_bound_webview() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let bytes = exact(&repo, "vscode-control/patch-assets/host-bridge.jsfrag").unwrap();
-    let profile = Spec::production("26.1117.31558").unwrap().1;
-    let (_, host) = profiles::host_fragment(as_text(&bytes).unwrap().to_owned(), profile).unwrap();
-    let script = format!(
-        r#"
+    for version in ["26.1117.31558", "26.1123.101703"] {
+        let profile = Spec::production(version).unwrap().1;
+        let (_, host) =
+            profiles::host_fragment(as_text(&bytes).unwrap().to_owned(), profile).unwrap();
+        let script = format!(
+            r#"
 let parentMessages = 0, receive;
 const t = {{ onDidReceiveMessage(fn) {{ receive = fn; }}, postMessage(reply) {{ replies.push(reply); }} }};
 const s = {{ markMessageReceived() {{ parentMessages++; }} }};
@@ -251,13 +239,14 @@ setImmediate(() => {{
   assert.deepEqual(replies, [{{ type: 'codex-decision-reply', id: 'request', status: {{ enabled: true }} }}]);
 }});
 "#
-    );
-    let output = Command::new("node").arg("-e").arg(script).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        );
+        let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]

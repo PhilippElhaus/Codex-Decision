@@ -121,6 +121,15 @@ const NOVEMBER_17: Profile = Profile {
     route_anchor: "function xJ(){return qq(bJ(),`useLocation() may be used only in the context of a <Router> component.`),AJ.useContext(rY).location}",
 };
 
+const NOVEMBER_23: Profile = Profile {
+    version: "26.1123.101703",
+    image: "webview/assets/app-initial-65c3bdb8e3fb.js",
+    route: "webview/assets/app-initial-9a3ff6b52264.js",
+    index_anchor: "<script type=\"module\" crossorigin src=\"./assets/index-573c090370c9.js\"></script>",
+    image_anchor: "let o=Io(e);if(o==null)return null;try{let e={path:o,hostId:t,conversationId:i,environmentId:a}",
+    route_anchor: "function kJ(){return tJ(OJ(),`useLocation() may be used only in the context of a <Router> component.`),RJ.useContext(dY).location}",
+};
+
 pub(super) fn host_fragment(
     fragment: String,
     profile: Profile,
@@ -130,7 +139,7 @@ pub(super) fn host_fragment(
             "let a=e.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=e.onDidReceiveMessage(l=>{{const u=l;",
         ),
-        "26.1117.31558" => (
+        "26.1117.31558" | "26.1123.101703" => (
             "let a=t.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=t.onDidReceiveMessage(l=>{{const u=l,e=t;",
         ),
@@ -158,11 +167,33 @@ pub(super) const VERSIONS: &[&str] = &[
     OCTOBER_21_PREVIEW.version,
     NOVEMBER_11.version,
     NOVEMBER_17.version,
+    NOVEMBER_23.version,
 ];
 
 pub(super) fn spec(version: &str) -> Result<Spec, String> {
     let (profile, hashes) = match version {
         VERSION => (LEGACY, ORIGINAL),
+        "26.1123.101703" => (
+            NOVEMBER_23,
+            [
+                (
+                    HOST,
+                    "c679ff4004db7b7f6c0bfc6a8323d73e6367255855d68b50219b27e0d0489d1c",
+                ),
+                (
+                    INDEX,
+                    "3c38bea43aa05ac58fbe51eba4d37c53c23b3d064c6d91142bae5faabd2ccac1",
+                ),
+                (
+                    IMAGE,
+                    "6e27de7e7a8e871debbc2adbdd83d18816ab8873b395120295458deb1ca0a19f",
+                ),
+                (
+                    ROUTE,
+                    "66dfafc0a794dfd5e80df7a8d6a20d6cbe861b051b99029c35d0d3575a63a11a",
+                ),
+            ],
+        ),
         "26.1117.31558" => (
             NOVEMBER_17,
             [
@@ -412,7 +443,9 @@ pub(super) fn route_fragment(source: String, profile: Profile) -> String {
         return source;
     }
     // Rebind only the pinned fragment, never search and replace Codex source.
-    let (router, assert, in_router, react, context) = if profile.version == NOVEMBER_17.version {
+    let (router, assert, in_router, react, context) = if profile.version == NOVEMBER_23.version {
+        ("kJ", "tJ", "OJ", "RJ", "dY")
+    } else if profile.version == NOVEMBER_17.version {
         ("xJ", "qq", "bJ", "AJ", "rY")
     } else if profile.version == NOVEMBER_11.version {
         ("YJ", "xJ", "JJ", "iY", "AY")
