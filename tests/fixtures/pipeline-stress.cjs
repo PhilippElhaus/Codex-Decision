@@ -23,7 +23,7 @@ function response(wire, provider) {
 }
 
 const faultMessages={http:"Decision request failed",json:"invalid decision response",oversize:"Decision response too large",
-  probability:"Decision probability out of range",model:"response provider mismatch",timeout:"Decision request failed"};
+  probability:"Decision probability out of range",model:"response provider mismatch",timeout:"Decision request timed out"};
 
 function faultyResponse(wire,provider,mode) {
   if(mode==="json")return "{invalid synthetic JSON";

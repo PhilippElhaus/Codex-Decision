@@ -11,7 +11,7 @@ const FAMILIES = ["shell", "code_mode", "native_lab", "other_mcp", "other"];
 const PROVIDERS = ["openai", "typesafe", "custom"];
 const OUTCOMES = ["skip", "replace", "candidate", "keep", "error"];
 const REQUEST_OUTCOMES = ["validated", "invalid_response", "transport_error", "http_error", "cancelled", "local_error"];
-const ERRORS = ["hook_deadline", "missing_credential", "request_failed", "response_read_failed", "response_too_large",
+const ERRORS = ["hook_deadline", "missing_credential", "request_failed", "request_timeout", "response_read_failed", "response_too_large",
   "invalid_json", "invalid_configuration", "health_unavailable", "request_budget", "log_lock_timeout", "local_or_validation_error"];
 const SKIP_DETAILS = ["protected_output", "protected_command", "protected_input"];
 const COUNTS = new Set(["version", "request_index", "elapsed_ms", "request_bytes", "response_bytes", "http_status",
