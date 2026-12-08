@@ -20,6 +20,10 @@ line, nonzero or malformed counters, completion totals, and unknown diagnostic
 formats. Path-list commands can return scalar-looking filenames such as `123`
 or `true`; objects and arrays retain the structure guard. Explicit log reads
 accept case-insensitive `.log` and numeric rotations such as `.log.1`.
+PowerShell `Get-Content` source reads stay complete locally, including
+`Get-Content -LiteralPath parser.rs`. A single explicit log operand, supplied
+positionally or with `-LiteralPath`, can proceed through the normal log checks.
+Wildcard paths, mixed inputs, and options such as `-Raw` stay complete.
 
 The reviewed MCP read actions `list_commits`, `get_deployment_status`, and
 `lookup_merge_conflicts` can pass routing despite mutation words in their

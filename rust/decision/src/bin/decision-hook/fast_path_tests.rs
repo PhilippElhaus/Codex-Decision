@@ -111,6 +111,37 @@ fn scripts_require_a_known_log_and_exact_reads_stay_complete() {
 }
 
 #[test]
+fn powershell_content_reads_keep_sources_and_only_admit_explicit_logs() {
+    let log = "INFO synthetic record\n".repeat(12);
+    for command in [
+        "Get-Content -LiteralPath parser.rs",
+        "gEt-CoNtEnT 'README'",
+        "Get-Content parser.rs | Select-Object -First 10",
+        "Get-Content -Raw output.log",
+        "Get-Content -LiteralPath Env:output.log",
+        "Get-Content '*.log'",
+        "Get-Content a.log,parser.rs",
+    ] {
+        assert!(
+            matches!(decide(command, &log), FormatDecision::Keep("exact_content")),
+            "{command}"
+        );
+    }
+    for command in [
+        "Get-Content output.log",
+        "get-content -LITERALPATH 'build logs/test.LOG.1'",
+    ] {
+        assert!(
+            matches!(
+                decide(command, &log),
+                FormatDecision::Direct("repetitive_log")
+            ),
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn extensionless_file_reads_cannot_acquire_a_log_contract() {
     let log = "INFO required configuration row\n".repeat(30) + "Done\n";
     for command in [

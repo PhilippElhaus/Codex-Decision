@@ -98,6 +98,12 @@ mod pipeline;
 use pipeline::*;
 #[path = "decision-hook/assistance_runtime.rs"]
 mod assistance_runtime;
+#[path = "decision-hook/handoff.rs"]
+mod handoff;
+#[path = "decision-hook/hook_events.rs"]
+mod hook_events;
+#[path = "decision-hook/interruption.rs"]
+mod interruption;
 #[path = "decision-hook/lifecycle.rs"]
 mod lifecycle;
 #[cfg(test)]

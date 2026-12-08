@@ -4,6 +4,8 @@ Decision sends eligible tool output and task context to the selected provider wh
 
 ## What can leave the machine
 
+The five lifecycle options start off. Requirements and patch review can send bounded user instructions, proposed changes, final claims, or observed results to the selected provider. Evidence handoffs can send bounded observations for ranking and publish selected references into the current conversation or child context. Interrupt recovery tracks operations locally and can send a bounded choice request on explicit resume. Each workflow uses the selected provider without fallback. See [configuration](configuration.md) before enabling it.
+
 Explicit context-ranking and failure-triage commands send the supplied source blocks, query, or failure output to the selected provider. Claim-verification commands send the supplied claims and evidence. These commands do not read arbitrary referenced files or URLs. Automatic completion verification starts off. When enabled, it sends a bounded current-turn evidence snapshot and the latest completion message. Privacy guards run before these requests, but pattern guards cannot prove absence of secrets. See [completion verification](completion-verification.md).
 
 Unknown formats first send a bounded classification sample: the latest safe task cue, tool, bounded command, available exit code, line count, up to 21 distributed samples, and up to 12 diagnostic samples. Each sample is limited to 240 characters. Known independent-line formats skip classification.

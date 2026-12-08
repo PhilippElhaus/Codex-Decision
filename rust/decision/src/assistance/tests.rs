@@ -1,5 +1,35 @@
 use super::*;
 
+#[test]
+fn requirement_review_uses_exact_utf8_spans_and_requires_cited_observations() {
+    let prompt = "Verify λ and WSL. Preserve config.";
+    let ranges = statement_ranges(prompt, 2);
+    assert_eq!(
+        ranges
+            .iter()
+            .map(|(start, end)| &prompt[*start..*end])
+            .collect::<String>(),
+        prompt
+    );
+    let input = json!({"workflow":"review_report","claims":["λ passed","and WSL passed"],"evidence":[{"kind":"test","content":"λ failed"}],"requirement_scope":[prompt,"Skip WSL now."]});
+    for protocol in [Provider::OpenAi, Provider::TypeSafe] {
+        let prepared = prepare(&input, "fixture", protocol).unwrap();
+        let mut reply = response(&prepared.request);
+        assert_eq!(
+            prepared.finish(&reply).unwrap()["continuation_recommended"],
+            false
+        );
+        let cited = &mut reply["answers"]["claim_source_000"];
+        cited["choice"] = json!("observation_1");
+        cited["probabilities"] = json!({"unknown":0.0,"observation_1":1.0});
+        let result = prepared.finish(&reply).unwrap();
+        assert_eq!(result["claims"][0]["verdict"], "contradicted");
+        assert_eq!(result["claims"][0]["observation"], 1);
+        assert_eq!(result["claims"][1]["verdict"], "unverified");
+        assert_eq!(result["requirements"][0]["status"], "unverified");
+    }
+}
+
 fn ranking() -> Value {
     json!({"workflow":"rank_context","query":"Find the failing assertion",
         "candidates":[{"id":"a","text":"λ exact source\nassert_eq!(left, right);"},{"id":"b","text":"Routine build progress"}]})

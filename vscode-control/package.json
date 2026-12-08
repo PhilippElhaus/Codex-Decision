@@ -2,8 +2,8 @@
   "name": "codex-decision-control",
   "displayName": "Codex Decision",
   "description": "Integrated Decision hook, session controls, and automatic Codex UI repair",
-  "version": "0.17.17",
-  "codexDecisionHookVersion": "0.17.17",
+  "version": "0.18.0",
+  "codexDecisionHookVersion": "0.18.0",
   "publisher": "elhaus-labs",
   "license": "MIT",
   "icon": "icon.png",
@@ -31,6 +31,7 @@
       { "command": "codexDecision.triageFailure", "title": "Decision: Triage Test Failure" },
       { "command": "codexDecision.verifyCompletion", "title": "Decision: Verify Completion Claims" },
       { "command": "codexDecision.configureCompletionReview", "title": "Decision: Configure Completion Verification" },
+      { "command": "codexDecision.configureLifecycle", "title": "Decision: Configure Lifecycle Hooks" },
       { "command": "codexDecision.showUsageMeasurements", "title": "Decision: Show Usage Measurements" },
       {
         "command": "codexDecision.checkConnection",

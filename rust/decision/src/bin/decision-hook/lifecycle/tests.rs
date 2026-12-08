@@ -1,5 +1,111 @@
 use super::*;
 
+#[test]
+fn private_requirement_scope_tracks_steering_and_fences_old_or_sensitive_prompts() {
+    let root = private_fixture();
+    let data = root.path();
+    let settings = data.join("assistance.json");
+    let event =
+        |turn, prompt| json!({"turn_id":turn,"hook_event_name":"UserPromptSubmit","prompt":prompt});
+    let first = event("one", "Test Windows and WSL");
+    let key = turn_key(&first).unwrap();
+    write_private(
+        &settings,
+        br#"{"version":1,"completion_verification":"enforce"}"#,
+        true,
+    )
+    .unwrap();
+    requirements::capture(data, data, &first).unwrap();
+    assert!(!data.join("logs/requirements.json").exists());
+    write_private(&settings, br#"{"version":1,"completion_verification":"enforce","requirements_review":true,"patch_review":true}"#, true).unwrap();
+    requirements::capture(data, data, &first).unwrap();
+    requirements::capture(data, data, &first).unwrap();
+    let original = requirements::load(data, &key, "patch_review")
+        .unwrap()
+        .unwrap();
+    assert_eq!(original["prompts"].as_array().unwrap().len(), 1);
+    requirements::capture(data, data, &event("one", "Actually leave WSL out")).unwrap();
+    let revised = requirements::load(data, &key, "requirements_review")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        revised["prompts"],
+        json!(["Test Windows and WSL", "Actually leave WSL out"])
+    );
+    assert!(!requirements::current(data, &original));
+    assert!(requirements::current(data, &revised));
+    assert!(requirements::load(data, "different-turn", "patch_review")
+        .unwrap()
+        .is_none());
+    requirements::capture(data, data, &event("one", "password=synthetic-secret-value")).unwrap();
+    assert!(requirements::load(data, &key, "patch_review")
+        .unwrap()
+        .is_none());
+    requirements::capture(data, data, &event("one", "Continue")).unwrap();
+    assert!(requirements::load(data, &key, "requirements_review")
+        .unwrap()
+        .is_none());
+    let stored = fs::read_to_string(data.join("logs/requirements.json")).unwrap();
+    assert!(!stored.contains("synthetic-secret") && !stored.contains("Windows"));
+    let next = event("two", "Test Linux");
+    requirements::capture(data, data, &next).unwrap();
+    assert_eq!(
+        requirements::load(data, &turn_key(&next).unwrap(), "patch_review")
+            .unwrap()
+            .unwrap()["prompts"],
+        json!(["Test Linux"])
+    );
+}
+
+#[test]
+fn invalid_patches_and_separate_purpose_opt_ins_never_trigger_a_provider() {
+    let root = private_fixture();
+    let data = root.path();
+    let settings = data.join("assistance.json");
+    write_private(
+        &settings,
+        br#"{"version":1,"completion_verification":"observe","patch_review":true}"#,
+        true,
+    )
+    .unwrap();
+    let event =
+        json!({"turn_id":"one","hook_event_name":"UserPromptSubmit","prompt":"Preserve file X"});
+    let key = turn_key(&event).unwrap();
+    requirements::capture(data, data, &event).unwrap();
+    assert!(requirements::load(data, &key, "requirements_review")
+        .unwrap()
+        .is_none());
+    let config = assistance_runtime::selected_config(data, None).unwrap();
+    let patch = "*** Begin Patch\n*** Delete File: X\n*** End Patch";
+    for (tool, command) in [
+        ("Bash", patch),
+        ("apply_patch", ""),
+        ("apply_patch", "*** Begin Patch\n*** Delete File: X"),
+        (
+            "apply_patch",
+            "*** Begin Patch\n*** Delete File: password=synthetic-secret-value\n*** End Patch",
+        ),
+    ] {
+        let event = json!({"turn_id":"one","tool_name":tool,"tool_input":{"command":command}});
+        assert_eq!(
+            requirements::review_patch(data, data, &event, &config).unwrap(),
+            json!({})
+        );
+    }
+    write_private(
+        &settings,
+        br#"{"version":1,"completion_verification":"observe","requirements_review":true}"#,
+        true,
+    )
+    .unwrap();
+    let event = json!({"turn_id":"one","tool_name":"apply_patch","tool_input":{"command":patch}});
+    assert_eq!(
+        requirements::review_patch(data, data, &event, &config).unwrap(),
+        json!({})
+    );
+    assert!(!data.join("assistance").exists());
+}
+
 fn private_fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     #[cfg(unix)]

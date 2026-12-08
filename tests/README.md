@@ -36,6 +36,8 @@ Advisory tests cover exact original preservation, both provider protocols, Score
 
 Trace hook, bridge, packaging, generated fragments, dynamic loads, and runtime file reads before narrowing a suite. File-name filters alone are not impact analysis. Keep complete coverage when the dependency boundary is uncertain.
 
+The `assistance_process` Cargo target exercises prompt capture, multi-hunk patch conflicts, claim and deliverable review, worker and compact evidence ranking, and interrupted-operation recovery through the native hook entry point. The lifecycle settings integration tests exercise the VS Code commands and partial updates. Fast-path unit tests cover literal PowerShell reads.
+
 ## Mandatory boundary checks
 
 Linux runs standard permissions and repeats telemetry contracts with `umask 077`. Native process tests cover exact originals, incomplete and failed batches, privacy, request bounds, publication/interruption recovery, configuration, trust inspection, and pinned patch lifecycle. Native Windows checks cover installers, bounded reads, credentials, private records, updates, telemetry, and atomic writes. File-link checks can skip when the platform lacks link permission; directory-junction checks remain separate.

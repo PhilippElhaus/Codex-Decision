@@ -63,14 +63,7 @@ pub(super) fn execute() -> Result<Value, String> {
     if !config.enabled {
         return Ok(json!({}));
     }
-    if matches!(
-        event["hook_event_name"].as_str(),
-        Some("PreModelRequest" | "PostModelRequest" | "Stop")
-    ) {
-        return lifecycle::process(&data_dir, &scoped, &event, &config);
-    }
-    ensure_dir(&data_dir.join("sessions"))?;
-    process_event(&data_dir, &scoped, &event, &config)
+    hook_events::dispatch(&data_dir, &scoped, &event, &config)
 }
 
 pub(super) fn process_event(

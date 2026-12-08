@@ -136,6 +136,10 @@ pub(super) fn lock_completion(logs: &Path) -> Result<File, String> {
     lock_file_with_timeout(&logs.join(".completion.lock"), Duration::from_secs(2))
 }
 
+pub(super) fn lock_interruption(directory: &Path) -> Result<File, String> {
+    lock_file_with_timeout(&directory.join(".lock"), Duration::from_millis(150))
+}
+
 fn lock_logs_with_timeout(logs: &Path, timeout: Duration) -> Result<File, String> {
     let file = lock_file_with_timeout(&logs.join(".lock"), timeout)?;
     // The permanent log inode serializes recovery and every producer write.

@@ -95,6 +95,27 @@ function activateAssistance(vscode, context, { dataDirectory, sessionDirectory, 
     await send(await runtime(), { version: 1, completion_verification: selected.mode }, { flag: "--assistance-settings" });
     await vscode.window.showInformationMessage(`Decision completion verification: ${selected.label}. Applies to enabled Decision sessions.`);
   });
+  command("configureLifecycle", async () => {
+    const target = await runtime();
+    const options = { flag: "--assistance-settings" };
+    const settings = await send(target, {}, options);
+    const features = [
+      ["requirements_review", "Review requested outcomes", "Compare the user’s requested outcomes with observed evidence at Stop. Requires Observe or Enforce completion verification."],
+      ["patch_review", "Review proposed patches", "Check eligible patch hunks against explicit requirements from the current prompt."],
+      ["worker_briefing", "Brief a starting worker", "Rank recent evidence for the worker’s role and give it the most relevant references."],
+      ["compact_handoff", "Restore evidence after compaction", "Rank retained evidence and return references when Codex compacts a thread."],
+      ["interrupt_recovery", "Review interrupted operations", "Record pending operations locally and suggest a read-only check on explicit resume."],
+    ].map(([key, label, detail]) => ({ key, label, detail, description: settings[key] === true ? "On" : "Off" }));
+    const feature = await vscode.window.showQuickPick(features, { title: "Decision lifecycle hooks" });
+    if (!feature) return;
+    const choice = await vscode.window.showQuickPick([
+      { label: "On", enabled: true, description: "Use the selected Decision provider for this workflow in enabled chats" },
+      { label: "Off", enabled: false, description: "Disable this workflow" },
+    ], { title: feature.label });
+    if (!choice) return;
+    await send(target, { version: 1, [feature.key]: choice.enabled }, options);
+    await vscode.window.showInformationMessage(`${feature.label} is ${choice.label.toLowerCase()}.`);
+  });
   command("registerMcp", async () => {
     await register(await runtime());
     await vscode.window.showInformationMessage("Decision MCP registered in Codex configuration. Start a new Codex chat to load rank_context, triage_failure, and verify_completion.");

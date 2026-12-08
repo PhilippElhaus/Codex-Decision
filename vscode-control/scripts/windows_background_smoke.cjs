@@ -145,6 +145,9 @@ async function main() {
     await assistance.request(nativeRuntime, { version: 1, completion_verification: "observe" }, { flag: "--assistance-settings" });
     const review = JSON.parse(await fs.readFile(path.join(first.dataDirectory, "assistance.json")));
     assert.equal(review.completion_verification, "observe");
+    const newFlags = await assistance.request(nativeRuntime, { version: 1, worker_briefing: true }, { flag: "--assistance-settings" });
+    assert.equal(newFlags.completion_verification, "observe");
+    assert.equal((await assistance.request(nativeRuntime, {}, { flag: "--assistance-settings" })).worker_briefing, true);
     await assistance.request(nativeRuntime, { version: 1, completion_verification: "off" }, { flag: "--assistance-settings" });
     const delivery = require(path.join(control, "delivery-report.js"));
     const measurements = await delivery.readDeliveryReport(selected);

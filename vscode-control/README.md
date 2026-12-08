@@ -12,6 +12,8 @@ Prepared hook output does not establish delivered context or token savings. Code
 
 Current guides:
 
+- [Configure automatic requirements checks, evidence handoffs, and interrupt recovery](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/configuration.md)
+
 - [Context ranking and Codex MCP registration](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/context-ranking.md)
 - [Failure triage in Test Explorer](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/failure-triage.md)
 - [Opt-in completion verification](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/completion-verification.md)

@@ -2,8 +2,12 @@
 use crate::provider::Provider;
 use serde_json::{json, Value};
 
+mod patch;
+pub mod recovery;
+mod requirements;
 mod validation;
 mod workflows;
+pub use requirements::statement_ranges;
 pub use validation::{usage, validate_answers};
 
 pub const MAX_INPUT: usize = 128 * 1024;
@@ -31,8 +35,11 @@ pub fn prepare(input: &Value, model: &str, protocol: Provider) -> Result<Prepare
             "workflow",
             "session_id",
             "query",
+            "operations",
             "candidates",
             "failure",
+            "requirement_scope",
+            "patch",
             "claims",
             "evidence",
             "cache_reference",
@@ -43,8 +50,11 @@ pub fn prepare(input: &Value, model: &str, protocol: Provider) -> Result<Prepare
     }
     let workflow = text(input, "workflow", 32)?;
     let fields: &[&str] = match workflow {
+        "resume_verification" => &["operations"],
         "rank_context" => &["query", "candidates"],
         "triage_failure" => &["failure"],
+        "review_patch" => &["requirement_scope", "patch"],
+        "review_report" => &["claims", "evidence", "requirement_scope"],
         "verify_completion" => &["claims", "evidence"],
         _ => return Err("unknown assistance workflow".into()),
     };

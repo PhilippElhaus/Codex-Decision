@@ -12,6 +12,9 @@ These guides describe the checked-in application. Version authorities are the pl
 | Ranked source blocks and Codex MCP registration | [Context ranking](reference/context-ranking.md) |
 | Advisory failure reviews in Test Explorer | [Failure triage](reference/failure-triage.md) |
 | Claim checks and bounded Stop continuation | [Completion verification](reference/completion-verification.md) |
+| Requested outcomes and advisory patch checks | [Requirements and patch review](reference/requirements.md) |
+| Worker briefings and evidence after compaction | [Evidence handoffs](reference/evidence-handoffs.md) |
+| Verification suggestions after interrupted operations | [Interrupt recovery](reference/interruption.md) |
 | External data and local safeguards | [Privacy](reference/privacy.md) |
 | Component ownership and execution flow | [Application architecture](architecture/overview.md) |
 | Provider wire contracts | [Provider adapters](architecture/providers.md) |

@@ -160,6 +160,23 @@ fn exact_read(command: &str) -> bool {
 fn exact_source_command(words: &[String]) -> bool {
     let executable = basename(&words[0]);
     let action = subcommand(words, executable);
+    if executable.eq_ignore_ascii_case("Get-Content") {
+        // Only a single literal log operand has a reviewed line contract.
+        // Providers, wildcards, formatting options and mixed paths stay exact.
+        let path = match &words[1..] {
+            [flag, path] if flag.eq_ignore_ascii_case("-LiteralPath") => Some(path),
+            [path] if !path.starts_with('-') => Some(path),
+            _ => None,
+        };
+        return !path.is_some_and(|path| {
+            let bytes = path.as_bytes();
+            let tail = match bytes {
+                [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => &path[2..],
+                _ => path,
+            };
+            !tail.contains(['$', '*', '?', '[', ']', ',', ':']) && explicit_log_path(path)
+        });
+    }
     executable == "git" && matches!(action, "diff" | "show")
         || matches!(executable, "cat" | "sed" | "head" | "tail")
             && !explicit_log_read(words, executable)

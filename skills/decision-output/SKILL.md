@@ -54,6 +54,8 @@ Use `decisionctl evaluate-quality --cases <reviewed-cases.json>` for labeled evi
 
 ## Advisory workflows
 
+Use **Decision: Configure Lifecycle Hooks** to inspect or change opt-ins for requested-outcome review, advisory patch checks, worker briefings, post-compaction evidence, and interrupted-operation recovery. Automatic provider use requires an enabled thread and the corresponding option. Requested-outcome review also requires completion verification. See the [settings and hook map](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/configuration.md).
+
 **Decision: Register MCP Tools in Codex** registers `rank_context`, `triage_failure`, and `verify_completion`. Start a new chat to load them. Ranking returns every exact original. Failure triage is advisory; native coverage selects tests.
 
 **Decision: Show Usage Measurements** reports observed tokens and cache counts. It does not establish causal savings.

@@ -2,6 +2,16 @@
 
 Completion verification has a separate private `assistance.json` file with version 1 and `completion_verification` set to `off`, `observe`, or `enforce`. It starts off. Use **Decision: Configure Completion Verification**. See [completion verification](completion-verification.md). Explicit assistance commands and MCP use the selected provider connection independently of the filtering enabled flag.
 
+Use **Decision: Configure Lifecycle Hooks** to change one installation-wide option at a time. Each applies only to enabled threads and defaults to off, including on upgrade. The native settings command accepts `{}` to read current settings. For example, send `{"version":1,"patch_review":true}` to `decision-hook --assistance-settings` with `PLUGIN_DATA` set to your runtime's private data directory. The command merges the change under a lock. Omitted options retain their settings.
+
+| Option | Hook | Effect |
+| --- | --- | --- |
+| `requirements_review` | `UserPromptSubmit`, `Stop` | Compares explicit deliverables with available evidence. Also select Observe or Enforce in completion verification. |
+| `patch_review` | `UserPromptSubmit`, `PreToolUse` | Checks proposed patch hunks against explicit requirements and returns advisory feedback. |
+| `worker_briefing` | `PostToolUse`, `SubagentStart` | Ranks recent observations for the worker's role. |
+| `compact_handoff` | `PostToolUse`, `SessionStart` | Returns relevant evidence when the root session compacts. |
+| `interrupt_recovery` | `PreToolUse`, `PostToolUse`, `Interrupt`, `UserPromptSubmit` | Tracks eligible operations and suggests a read-only check upon explicit resume. |
+
 The session configuration uses schema 5. Shared settings use schema 4. [config.example.json](../../config.example.json) and [config-contract.json](../../vscode-control/config-contract.json) define the shipped defaults. Validation lives in the Rust hook and [control schema](../../vscode-control/schema.js).
 
 | Field | Default | Meaning |

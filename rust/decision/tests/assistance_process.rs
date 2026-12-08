@@ -25,7 +25,103 @@ fn configuration(root: &Path, endpoint: &str, protocol: &str) {
         "endpoint":endpoint,"model":"synthetic-model","auth":"none"},"relevance_policy":{"relevant_max":5}}).to_string()).unwrap();
 }
 
+fn synthetic_answer(
+    name: &str,
+    question: &Value,
+    openai: bool,
+    contradicted: bool,
+    candidate_score: usize,
+) -> Value {
+    match question["type"].as_str().unwrap() {
+        "predicate" | "noul" => {
+            let high = name.starts_with("contradicted") && contradicted
+                || name.starts_with("supported_") && !contradicted
+                || name.starts_with("active_")
+                || name == "conflict_000_02";
+            let probability = if high { 0.99 } else { 0.01 };
+            if openai {
+                json!({"type":"predicate","probability":probability})
+            } else {
+                json!({"type":"noul","noul":probability})
+            }
+        }
+        "score" => {
+            let criteria = &question[if openai { "levels" } else { "criteria" }];
+            let levels = 0..criteria.as_array().unwrap().len();
+            let selected = if name == "candidate_000" {
+                candidate_score
+            } else {
+                0
+            };
+            let probability = |level| if level == selected { 1.0 } else { 0.0 };
+            let probabilities = if openai {
+                Value::Array(levels.map(|i| json!({"label":i.to_string(),"value":i,"probability":probability(i)})).collect())
+            } else {
+                Value::Object(
+                    levels
+                        .map(|i| (i.to_string(), json!(probability(i))))
+                        .collect(),
+                )
+            };
+            json!({"type":"score","score":selected,"confidence":1.0,"probabilities":probabilities})
+        }
+        "choice" => {
+            let selected = if name.starts_with("claim_source_") {
+                "observation_1"
+            } else if name == "verification" {
+                "inspect_release"
+            } else {
+                "unknown"
+            };
+            let probability = |id: &str| if id == selected { 1.0 } else { 0.0 };
+            let probabilities = if openai {
+                Value::Array(
+                    question["choices"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|choice| {
+                            let id = choice["value"].as_str().unwrap();
+                            json!({"value":id,"probability":probability(id)})
+                        })
+                        .collect(),
+                )
+            } else {
+                Value::Object(
+                    question["criteria"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .map(|id| (id.clone(), json!(probability(id))))
+                        .collect(),
+                )
+            };
+            json!({"type":"choice","choice":selected,"confidence":1.0,"probabilities":probabilities})
+        }
+        other => panic!("unexpected synthetic question type {other}"),
+    }
+}
+
 fn server() -> (String, std::thread::JoinHandle<Value>) {
+    review_server(true)
+}
+
+fn review_server(contradicted: bool) -> (String, std::thread::JoinHandle<Value>) {
+    fixture_server(contradicted, 0)
+}
+
+fn fixture_server(
+    contradicted: bool,
+    candidate_score: usize,
+) -> (String, std::thread::JoinHandle<Value>) {
+    fixture_server_during(contradicted, candidate_score, || {})
+}
+
+fn fixture_server_during(
+    contradicted: bool,
+    candidate_score: usize,
+    before_reply: impl FnOnce() + Send + 'static,
+) -> (String, std::thread::JoinHandle<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}/decide", listener.local_addr().unwrap());
@@ -62,6 +158,7 @@ fn server() -> (String, std::thread::JoinHandle<Value>) {
         let mut bytes = vec![0; length];
         reader.read_exact(&mut bytes).unwrap();
         let request: Value = serde_json::from_slice(&bytes).unwrap();
+        before_reply();
         let openai = request["questions"].is_array();
         let questions: Vec<(String, Value)> = if openai {
             request["questions"]
@@ -78,41 +175,46 @@ fn server() -> (String, std::thread::JoinHandle<Value>) {
                 .map(|(n, q)| (n.clone(), q.clone()))
                 .collect()
         };
-        let answers:Vec<_>=questions.into_iter().map(|(name,q)| {
-            let mut a=match q["type"].as_str().unwrap() {
-                "predicate"|"noul"=>{
-                    let probability=if name.starts_with("contradicted") {0.99}else{0.01};
-                    if openai {json!({"type":"predicate","probability":probability})}else{json!({"type":"noul","noul":probability})}
+        let answers: Vec<_> = questions
+            .into_iter()
+            .map(|(name, question)| {
+                let mut answer =
+                    synthetic_answer(&name, &question, openai, contradicted, candidate_score);
+                if openai {
+                    answer["name"] = json!(name);
                 }
-                "score"=>{
-                    let levels=if openai {&q["levels"]}else{&q["criteria"]};
-                    let size=levels.as_array().unwrap().len();
-                    let probabilities=if openai {json!((0..size).map(|i|json!({"label":i.to_string(),"value":i,"probability":if i==0{1.0}else{0.0}})).collect::<Vec<_>>())}
-                        else{Value::Object((0..size).map(|i|(i.to_string(),json!(if i==0{1.0}else{0.0}))).collect())};
-                    json!({"type":"score","score":0.0,"confidence":1.0,"probabilities":probabilities})
-                }
-                _=>{
-                    let choices:Vec<String>=if openai {q["choices"].as_array().unwrap().iter().map(|c|c["value"].as_str().unwrap().into()).collect()}
-                        else{q["criteria"].as_object().unwrap().keys().cloned().collect()};
-                    let probabilities=if openai {json!(choices.iter().map(|v|json!({"value":v,"probability":if v=="unknown"{1.0}else{0.0}})).collect::<Vec<_>>())}
-                        else{Value::Object(choices.iter().map(|v|(v.clone(),json!(if v=="unknown"{1.0}else{0.0}))).collect())};
-                    json!({"type":"choice","choice":"unknown","confidence":1.0,"probabilities":probabilities})
-                }
-            };
-            if openai {a["name"]=json!(name);}(name,a)
-        }).collect();
-        let body=json!({"model":"synthetic-model","answers":if openai{json!(answers.iter().map(|(_,a)|a).collect::<Vec<_>>())}
-            else{Value::Object(answers.into_iter().collect())},"usage":{"input_tokens":1200,"output_tokens":5,"input_tokens_details":{"cached_tokens":1024,"cache_write_tokens":100}}}).to_string();
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+                (name, answer)
+            })
+            .collect();
+        let answers = if openai {
+            Value::Array(answers.into_iter().map(|(_, answer)| answer).collect())
+        } else {
+            Value::Object(answers.into_iter().collect())
+        };
+        let body = json!({
+            "model":"synthetic-model", "answers":answers,
+            "usage":{"input_tokens":1200,"output_tokens":5,"input_tokens_details":{
+                "cached_tokens":1024,"cache_write_tokens":100}}
+        })
+        .to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
         request
     });
     (endpoint, handle)
 }
 
+#[path = "assistance_process/handoffs.rs"]
+mod handoffs;
+#[path = "assistance_process/interruption.rs"]
+mod interruption;
+#[path = "assistance_process/requirements.rs"]
+mod requirements;
+
 fn run(root: &Path, args: &[&str], input: &str) -> std::process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_decision-hook"))
         .args(args)
         .env("PLUGIN_DATA", root)
+        .env("CODEX_HOME", root.join("codex-home"))
         .env_remove("CODEX_DECISION_TEST_ENDPOINT")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -126,6 +228,51 @@ fn run(root: &Path, args: &[&str], input: &str) -> std::process::Output {
         .write_all(input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn lifecycle_flags_merge_with_legacy_settings_and_reject_invalid_updates() {
+    let root = tempfile::tempdir().unwrap();
+    private_dir(root.path());
+    let settings = |payload: Value| {
+        run(
+            root.path(),
+            &["--assistance-settings"],
+            &payload.to_string(),
+        )
+    };
+    let current = || serde_json::from_slice::<Value>(&settings(json!({})).stdout).unwrap();
+    assert_eq!(
+        current(),
+        json!({"version":1,"completion_verification":"off"})
+    );
+    assert!(!root.path().join("assistance.json").exists());
+    for update in [
+        json!({"version":1,"completion_verification":"observe"}),
+        json!({"version":1,"compact_handoff":true}),
+        json!({"version":1,"completion_verification":"off","patch_review":true}),
+    ] {
+        assert!(settings(update).status.success());
+    }
+    let expected = json!({"version":1,"completion_verification":"off","compact_handoff":true,"patch_review":true});
+    for invalid in [
+        json!({"version":1,"patch_review":"yes"}),
+        json!({"version":2,"worker_briefing":true}),
+        json!({"version":1,"unlisted":false}),
+    ] {
+        assert!(!settings(invalid).status.success());
+    }
+    assert_eq!(current(), expected);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| settings(json!({"version":1,"worker_briefing":true})));
+        let resume = scope.spawn(|| settings(json!({"version":1,"interrupt_recovery":true})));
+        assert!(worker.join().unwrap().status.success());
+        assert!(resume.join().unwrap().status.success());
+    });
+    let mut merged = expected;
+    merged["worker_briefing"] = json!(true);
+    merged["interrupt_recovery"] = json!(true);
+    assert_eq!(current(), merged);
 }
 
 #[test]

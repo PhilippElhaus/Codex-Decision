@@ -1,0 +1,11 @@
+# Resume an interrupted operation
+
+Run **Decision: Configure Lifecycle Hooks** and enable **Review interrupted operations**. The setting applies to enabled Decision threads. Decision observes supported operations from the main agent and stores their categories and hashed turn and tool-call IDs locally. It recognizes file edits with `apply_patch`, reviewed Git changes and pushes, GitHub CLI release changes, and systemd service transitions. An interruption leaves operations with no confirmed successful terminal result unconfirmed. The Interrupt hook makes no provider request.
+
+On the next turn, submit **resume**, **continue**, **resume the task**, or **pick up where you left off**. An optional leading “please” is accepted. An unrelated prompt starts a new turn and drops the previous recovery context. For a supported explicit resume, Decision asks the selected provider to choose a read-only check from a fixed list for the unconfirmed categories. For example, an interrupted `gh release create` can produce a suggestion to read the release record and compare its tag and assets. The prompt, command, tool output, paths, and destination do not enter this request. The hook adds the suggestion to the turn as context. It neither executes a check nor retries an operation.
+
+The private session ledger holds up to 32 call entries per turn and at most two turns. A partial failure, a running process, or an unrecognized result keeps the operation unconfirmed. Missing or overflowing call identities result in generic local guidance. The hook rechecks its snapshot after the provider request so that a late terminal response can clear an obsolete suggestion. Coverage depends on the callbacks the host delivered. An unobserved callback cannot establish the state of an operation.
+
+Codex runtimes can supply a typed shell result with an exit status or just process output. A matching typed result with exit code zero clears the pending shell call. Plain shell output leaves the outcome unconfirmed, even when it prints a success message. The built-in patch tool has a separate, recognizable completion summary.
+
+Turning recovery off while the provider evaluates suppresses the suggestion. A prompt observed while recovery is off clears any earlier interruption state in that enabled thread.

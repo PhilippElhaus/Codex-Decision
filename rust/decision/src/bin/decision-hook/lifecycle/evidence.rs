@@ -130,10 +130,25 @@ pub(super) fn capture_with(
     }
 }
 
+#[cfg(test)]
 pub(super) fn mark_continued(scoped: &Path, turn: &str, expected: &Value) -> Result<bool, String> {
+    mark_continued_with_scope(scoped, turn, expected, None)
+}
+
+pub(super) fn mark_continued_with_scope(
+    scoped: &Path,
+    turn: &str,
+    expected: &Value,
+    scope: Option<&Value>,
+) -> Result<bool, String> {
     let logs = scoped.join("logs");
     ensure_dir(&logs)?;
     let _lock = lock_completion(&logs)?;
+    if let Some(scope) = scope {
+        if !requirements::matches_locked(&logs, scope)? {
+            return Ok(false);
+        }
+    }
     let Some(mut current) = read_locked(scoped, turn, read_generation(scoped)?.as_deref())? else {
         return Ok(false);
     };

@@ -7,6 +7,9 @@ use std::io::{BufRead, BufReader};
 #[path = "assistance_runtime/mcp.rs"]
 mod protocol;
 pub(super) use protocol::mcp;
+#[path = "assistance_runtime/settings.rs"]
+mod settings;
+pub(super) use settings::{completion_mode, feature_enabled, load as hook_settings};
 
 pub(super) fn data_directory() -> Result<PathBuf, String> {
     let directory = PathBuf::from(std::env::var_os("PLUGIN_DATA").ok_or("missing plugin data")?);
@@ -48,6 +51,12 @@ pub(super) fn selected_config(data_dir: &Path, session: Option<&str>) -> Result<
 }
 
 pub(super) fn judge(data_dir: &Path, input: &Value) -> Result<Value, String> {
+    if !matches!(
+        input["workflow"].as_str(),
+        Some("rank_context" | "triage_failure" | "verify_completion")
+    ) {
+        return Err("unsupported public assistance workflow".into());
+    }
     HOOK_STARTED.with(|s| s.set(Some(Instant::now())));
     let session = input
         .get("session_id")
@@ -95,28 +104,6 @@ pub(super) fn judge_with_config(
     result.map(|(_, r)| r)
 }
 
-pub(super) fn completion_mode(data_dir: &Path) -> Result<String, String> {
-    let Some(bytes) = private_backup(&data_dir.join("assistance.json"), 4096)? else {
-        return Ok("off".into());
-    };
-    let value = strict_json::parse(&bytes).map_err(|_| "invalid assistance settings")?;
-    validate_settings(&value)?;
-    Ok(value["completion_verification"].as_str().unwrap().into())
-}
-
-fn validate_settings(value: &Value) -> Result<(), String> {
-    if value.as_object().is_none_or(|o| o.len() != 2)
-        || value["version"] != 1
-        || !matches!(
-            value["completion_verification"].as_str(),
-            Some("off" | "observe" | "enforce")
-        )
-    {
-        return Err("invalid assistance settings".into());
-    }
-    Ok(())
-}
-
 pub(super) fn command(argument: &str) -> Result<(), String> {
     let data_dir = data_directory()?;
     let mut bytes = Vec::new();
@@ -129,14 +116,7 @@ pub(super) fn command(argument: &str) -> Result<(), String> {
     }
     let input = strict_json::parse(&bytes).map_err(|_| "invalid assistance input")?;
     let result = if argument == "--assistance-settings" {
-        validate_settings(&input)?;
-        let _lock = lock_logs(&data_dir)?;
-        write_private(
-            &data_dir.join("assistance.json"),
-            &serde_json::to_vec(&input).unwrap(),
-            true,
-        )?;
-        input
+        settings::read_or_update(&data_dir, &input)?
     } else {
         judge(&data_dir, &input)?
     };

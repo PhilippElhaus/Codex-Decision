@@ -175,6 +175,16 @@ pub fn path_identity(path: &Path) -> Result<(u32, u64, u32), String> {
 }
 
 pub fn private(file: &File, max_links: u32) -> Result<(), String> {
+    check_access(file, max_links, false)
+}
+
+/// Codex lets sandbox accounts read its transcripts. Only their integrity
+/// is required when consuming host-generated thread and turn identifiers.
+pub fn host_metadata(file: &File) -> Result<(), String> {
+    check_access(file, 1, true)
+}
+
+fn check_access(file: &File, max_links: u32, allow_readers: bool) -> Result<(), String> {
     let (_, _, links) = identity(file)?;
     if links == 0 || links > max_links {
         return Err("unsafe Windows file links".into());
@@ -219,6 +229,13 @@ pub fn private(file: &File, max_links: u32) -> Result<(), String> {
         }
         let sid = sid_string(unsafe { ace.cast::<u8>().add(8).cast() })?;
         if sid != user && sid != "S-1-5-18" && sid != "S-1-5-32-544" {
+            // ACCESS_ALLOWED_ACE stores its mask after the four-byte header.
+            // FILE_GENERIC_READ and FILE_GENERIC_EXECUTE, plus their generic
+            // equivalents, cover read-only sandbox ACLs on host transcripts.
+            let mask = unsafe { *ace.cast::<u8>().add(4).cast::<u32>() };
+            if allow_readers && mask & !0xa012_00a9 == 0 {
+                continue;
+            }
             return Err("Windows private file is accessible to another account".into());
         }
     }

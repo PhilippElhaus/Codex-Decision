@@ -1,7 +1,7 @@
 {
   "name": "codex-decision",
-  "version": "0.17.17",
-  "description": "Decision output filtering, context ranking, failure triage, and completion evidence review.",
+  "version": "0.18.0",
+  "description": "Tool output filtering, requirement and patch checks, evidence handoffs, and interrupted-operation recovery.",
   "author": {
     "name": "Philipp Elhaus",
     "url": "https://github.com/PhilippElhaus"
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Codex Decision",
     "shortDescription": "Trim repetitive tool output",
-    "longDescription": "Codex Decision adds one local PostToolUse filter for supported plain-text tool results. One session switch controls all output. A Rust hook validates known output formats locally, then asks OpenAI Decisions or TypeSafe Jev for independent line relevance judgments in API-bounded batches. Unrecognized formats use a conservative sampled classification. Code protects diagnostics and exact evidence. Failed or unsupported results remain intact. Every shortened result points to a private, exact original. The standalone hook requires explicit enablement and a configured provider connection. The optional VS Code control enables Decision for new local threads and provides one on/off button. The integrated VS Code package bundles this hook, skill, control, and verified composer repair in one install. This package contains Windows x86_64 and Linux x86_64 hook binaries. The integrated control follows the Codex Windows/WSL execution setting.",
+    "longDescription": "Codex Decision adds one local PostToolUse filter for supported plain-text tool results. One session switch controls all output. A Rust hook validates known output formats locally, then asks OpenAI Decisions or TypeSafe Jev for independent line relevance judgments in API-bounded batches. Unrecognized formats use a conservative sampled classification. Code protects diagnostics and exact evidence. Failed or unsupported results remain intact. Every shortened result points to a private, exact original. Optional lifecycle checks review requested outcomes and proposed patches, brief workers, carry evidence across compaction, and suggest verification after an interruption. The standalone hook requires explicit enablement and a configured provider connection. The optional VS Code control enables Decision for new local threads and provides one on/off button. The integrated VS Code package bundles this hook, skill, control, and verified composer repair in one install. This package contains Windows x86_64 and Linux x86_64 hook binaries. The integrated control follows the Codex Windows/WSL execution setting.",
     "developerName": "Philipp Elhaus",
     "category": "Developer Tools",
     "capabilities": [

@@ -56,3 +56,24 @@ test("all assistance commands use the native service and never activate registra
   for (const item of f.context.subscriptions) item.dispose();
   assert.equal(await f.commands.get("codexDecision.rankContext")({ query: "task", candidates }), undefined);
 });
+
+test("lifecycle configuration reads current flags, saves one option and leaves cancelled choices alone", async () => {
+  const f = fixture(), requests = [], choices = [];
+  activateAssistance(f.vscode, f.context, { dataDirectory: () => "/data", resolveRuntime: async () => ({}),
+    send: async (_runtime, payload, options) => {
+      assert.equal(options.flag, "--assistance-settings");
+      requests.push(payload);
+      return { version: 1, completion_verification: "observe", compact_handoff: true };
+    } });
+  f.vscode.window.showQuickPick = async items => {
+    choices.push(items);
+    return items.find(item => item.key === "compact_handoff" || item.enabled === false);
+  };
+  await f.commands.get("codexDecision.configureLifecycle")();
+  assert.equal(choices[0].length, 5);
+  assert.equal(choices[0].find(item => item.key === "compact_handoff").description, "On");
+  assert.deepEqual(requests, [{}, { version: 1, compact_handoff: false }]);
+  f.vscode.window.showQuickPick = async items => items.find(item => item.key === "interrupt_recovery");
+  await f.commands.get("codexDecision.configureLifecycle")();
+  assert.deepEqual(requests.slice(2), [{}]);
+});
