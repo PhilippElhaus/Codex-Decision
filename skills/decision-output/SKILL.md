@@ -20,7 +20,7 @@ Identify the installed plugin, selected Codex runtime, plugin data directory, an
 - Clear a mismatched `codexDecision.dataDirectory` override before repairing automatic discovery. Preserve each runtime's data and credentials.
 - Preserve active plugin caches and patch recovery files. Existing threads can retain recorded hook paths. Do not delete a settings lock until its owner has stopped.
 
-Automatic repair retries temporary installation failures within bounded limits. Read the phase and fixed diagnostic in **Decision Integration** rather than collecting raw subprocess output. **Check Integration (May Install Hook)** can bootstrap the bundled hook. It does not apply the UI patch or open the panel. Do not run either command during a read-only audit. Automatic repair, if enabled, runs separately at startup or after extension or settings changes. Deterministic registration, metadata, or host-build refusals need their underlying cause corrected.
+Automatic repair retries temporary installation, MCP binding, and hook-status checks. An idle connected thread needs no action. Read the phase and fixed diagnostic in **Decision Integration** rather than collecting raw subprocess output. **Check Integration (May Install Hook)** can bootstrap the bundled hook. It does not apply the UI patch or open the panel. Do not run either command during a read-only audit. Automatic repair, if enabled, runs separately at startup or after extension or settings changes. Deterministic registration, metadata, or host-build refusals need their underlying cause corrected.
 
 Use the [installation guide](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/setup/installation.md) for exact commands, recovery, and supported-platform behavior.
 
@@ -46,8 +46,6 @@ The **Decision** panel shows the selected thread's latest saved line decision, c
 
 Read the omission map. If a claim depends on omitted lines, inspect the exact saved-original path and needed ranges within the user's access boundaries. Supported typed results also save their complete transport as an adjacent JSON file.
 
-**Show skipped output** enables bounded private capture for future skips. It does not send captured records to a provider. Capture can contain sensitive tool input and output; inspect only records needed for the task.
-
 A prepared replacement is not proof of model-context reduction or billed-token savings. Code-mode wrappers can still print an original nested return value. Report delivery and cost as unverified without consumer evidence.
 
 Use `decisionctl evaluate-quality --cases <reviewed-cases.json>` for labeled evidence-loss checks and current relevance-cutoff trials. Historical receipts remain inspectable; the retired dual-score engine is not replayed. See [filtering](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/filtering.md) and [measurement](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/operations/measurement.md).
@@ -55,6 +53,8 @@ Use `decisionctl evaluate-quality --cases <reviewed-cases.json>` for labeled evi
 ## Advisory workflows
 
 Use **Decision: Configure Lifecycle Hooks** to inspect or change opt-ins for requested-outcome review, advisory patch checks, worker briefings, post-compaction evidence, and interrupted-operation recovery. Automatic provider use requires an enabled thread and the corresponding option. Requested-outcome review also requires completion verification. See the [settings and hook map](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/configuration.md).
+
+In an enabled thread, **Triage failure** sends the selected failure from the Latest tab for a probable cause (Choice) and urgency (Score). Discovery keeps one bounded record locally. Use the original test evidence to check the assessment.
 
 **Decision: Register MCP Tools in Codex** registers `rank_context`, `triage_failure`, and `verify_completion`. Start a new chat to load them. Ranking returns every exact original. Failure triage is advisory; native coverage selects tests.
 

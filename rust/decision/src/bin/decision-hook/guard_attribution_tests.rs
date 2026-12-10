@@ -49,6 +49,43 @@ fn run(command: &str, source: &str, extra: Value) -> Value {
 }
 
 #[test]
+fn legacy_capture_preferences_do_not_create_or_modify_skipped_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let scoped = session_dir(&data, "legacy-thread").unwrap();
+    ensure_dir(&data.join("logs")).unwrap();
+    ensure_dir(&scoped.join("logs")).unwrap();
+    let preference = br#"{"version":1,"enabled":true}"#;
+    write_private(
+        &data.join("logs/skipped-raw-enabled.json"),
+        preference,
+        false,
+    )
+    .unwrap();
+    let event = json!({"hook_event_name":"PostToolUse","session_id":"legacy-thread",
+        "tool_name":"Bash","tool_input":{"command":"cargo test"},"tool_response":"small output"});
+    let run = || process_event(&data, &scoped, &event, &config()).unwrap();
+    assert_eq!(run(), json!({}));
+    let raw = scoped.join("logs/skipped-raw.json");
+    assert!(!raw.exists());
+
+    write_private(
+        &scoped.join("logs/skipped-raw-enabled.json"),
+        preference,
+        false,
+    )
+    .unwrap();
+    let retained = br#"{"version":1,"entries":[]}"#;
+    write_private(&raw, retained, false).unwrap();
+    assert_eq!(run(), json!({}));
+    assert_eq!(fs::read(raw).unwrap(), retained);
+    let health: Value =
+        serde_json::from_slice(&fs::read(scoped.join("logs/hook-health.json")).unwrap()).unwrap();
+    assert_eq!(health["skip_counts"]["small"], 2);
+    assert_eq!(health["api_requests"], 0);
+}
+
+#[test]
 fn exact_reads_keep_their_reason_without_reading_an_unusable_task() {
     let source = "const access_token = process.env.ACCESS_TOKEN;\n".repeat(20);
     let health = run("cat settings.rs", &source, json!({}));

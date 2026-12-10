@@ -9,7 +9,7 @@ const test = require("node:test");
 const core = require("../../vscode-control/core");
 const { readPanelActivity } = require("../../vscode-control/panel-state");
 
-test("composer and panel restore the same thread outcomes and request counts after reload", async () => {
+test("composer and panel restore the same thread while the panel hides routine skip diagnostics", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "decision-view-coherence-"));
   const context = { subscriptions: [], extensionUri: {} };
   const commands = new Map();
@@ -45,18 +45,20 @@ test("composer and panel restore the same thread outcomes and request counts aft
       sessionId: "synthetic-coherent-thread", sourceId: "selected-host-webview",
       visible: true, focused: false, expectsLocalSession: true });
     const savedAt = Date.now() - 120_000;
-    const health = { version: 1, hook_version: require("../../vscode-control/package.json").codexDecisionHookVersion,
-      last_seen_ms: savedAt, last_error_ms: savedAt, last_error: "invalid Decision response",
-      api_requests: 11, skipped: 41 };
+    const { health: baseline } = require("../fixtures/activity-accounting.json").find(row => row.name === "current_exact");
+    const health = { ...baseline, last_seen_ms: savedAt, last_error_ms: savedAt,
+      last_error: "invalid Decision response", skipped: 41 };
     const check = async (expected) => {
       await fs.writeFile(path.join(scoped, "logs", "hook-health.json"), JSON.stringify(health));
       const composer = await open();
       const activity = await readPanelActivity(panel.dataDirectory());
       assert.equal(panel.dataDirectory(), scoped, "terminal focus must not select another thread");
-      assert.deepEqual(composer.hookActivity, activity.hookActivity);
+      if (expected === "skip") assert.equal(activity.hookActivity.kind, "ready");
+      else assert.deepEqual(composer.hookActivity, activity.hookActivity);
       assert.equal(composer.hookActivity.kind, expected);
-      assert.equal(composer.stats.calls, activity.calls);
-      assert.equal(composer.stats.skipped, activity.skipped);
+      assert.equal(composer.stats.calls, 6);
+      assert.equal(activity.calls, 5);
+      assert.equal(Object.hasOwn(activity, "skipped"), false);
       assert.ok(composer.viewStartedAt > health.last_seen_ms,
         "this is saved thread state from before the restored webview");
       return composer;

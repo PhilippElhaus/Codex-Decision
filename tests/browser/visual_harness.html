@@ -53,7 +53,8 @@
       model: "relevance-v1", auth: "basic", username: "decision-user", header_name: "",
     } : null;
     const disabled = demo === "disabled" || demo === "disabled-pending";
-    const history = ["judged 50 lines · omitted 47 · synthetic search matches"];
+    const idle = demo === "idle" || demo === "pending";
+    const history = disabled || idle ? [] : ["judged 50 lines · omitted 47 · synthetic search matches"];
     let classificationPulse = 0;
     window.acquireVsCodeApi = () => ({ postMessage(request) {
       const settings = request.action === "settingsRead" ? { action: "ready", hasKey: true, keyLength: 32, providerKeys: { openai: { hasKey: true }, typesafe: { hasKey: true } },
@@ -71,18 +72,18 @@
           ...(customConnection ? { custom_provider: customConnection } : {}),
           enabled: !disabled,
           needsKey: demo === "onboarding" || demo === "missing-key",
-          health: demo === "disabled-pending" ? null :
+          health: demo === "disabled-pending" || demo === "pending" ? null :
             demo === "onboarding" || demo === "missing-key" ? { ok: false, reason: "DECISION_KEY_MISSING" } :
             demo === "unavailable" ? { ok: false, reason: "DECISION_TIMEOUT" } : { ok: true, model: "gpt-6-luna" },
-          hookHealth: disabled || demo === "pending" ? null :
+          hookHealth: disabled || idle ? null :
             { version: 1, hook_version: "0.13.0", last_seen_ms: Date.now(), last_success_ms: Date.now() - 100,
               last_skip_ms: Date.now(), last_skip: "small" },
-          hookActivity: disabled || demo === "pending" ? null :
+          hookActivity: disabled || idle ? null :
             { kind: "skip", message: "Output too short to check." },
           expectedHookVersion: "0.13.0",
-          viewStartedAt: Date.now() - 1000,
-          classificationPulse: demo === "classification" ? ++classificationPulse : 0, mode: "replace", recent: history[0], history: disabled ? [] : history,
-          stats: disabled ? {} : { calls: 2, skipped: 14, candidates: 1, kept: 0, replaced: 1, checkedChars: 6367, savedChars: 6058,
+          viewStartedAt: Date.now() - 120000,
+          classificationPulse: demo === "classification" ? ++classificationPulse : 0, mode: "replace", recent: history[0], history,
+          stats: disabled || idle ? {} : { calls: 2, skipped: 14, candidates: 1, kept: 0, replaced: 1, checkedChars: 6367, savedChars: 6058,
             estimatedTokensSaved: 1515, elapsedMs: 1264, timed: 2, averageMs: 632, completed: 2 },
           settings,
         },

@@ -75,10 +75,8 @@ fn structure_key(words: &[String]) -> (&str, &str, bool, bool, bool) {
     )
 }
 
-fn words_route(words: &[String]) -> Option<&'static str> {
-    let executable = basename(words.first()?);
-    let action = subcommand(words, executable);
-    let package_action = if matches!(executable, "npm" | "pnpm" | "yarn") {
+pub(super) fn package_action<'a>(words: &'a [String], executable: &str) -> &'a str {
+    if matches!(executable, "npm" | "pnpm" | "yarn") {
         let mut index = 1;
         while index < words.len() {
             if matches!(
@@ -98,7 +96,13 @@ fn words_route(words: &[String]) -> Option<&'static str> {
         words.get(index).map(String::as_str).unwrap_or("")
     } else {
         ""
-    };
+    }
+}
+
+fn words_route(words: &[String]) -> Option<&'static str> {
+    let executable = basename(words.first()?);
+    let action = subcommand(words, executable);
+    let package_action = package_action(words, executable);
     let build = matches!(executable, "pytest" | "py.test")
         || matches!(
             executable,

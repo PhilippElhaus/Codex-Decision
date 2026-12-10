@@ -13,22 +13,17 @@
   <script src="../../vscode-control/webview/decision-panel.js"></script>
   <script>
     const app = document.getElementById("app");
-    const clean = () => app.querySelector(".batch-title").textContent === "Decision" &&
-      app.querySelector(".activity-counts").textContent === "— API requests · — skipped outputs" &&
-      !app.querySelector("h1,p,.empty-glyph");
-    const first = clean();
-    window.dispatchEvent(new MessageEvent("message", { data: {
-      type: "decision", decision: null, error: "The latest Decision decision could not be read."
-    } }));
-    const afterReadFault = clean();
-    window.dispatchEvent(new MessageEvent("message", { data: {
-      type: "decision", decision: null, activity: {
-        message: "Complete output kept.",
-        calls: 11, skipped: 341
-      }
-    } }));
-    const activity = app.textContent.includes("11 API requests") && app.textContent.includes("341 skipped outputs") &&
-      app.textContent.includes("Complete output kept.");
+    const header = () => app.querySelector(".activity-counts").textContent;
+    const clean = () => header() === "— API calls" && !app.querySelector("input[type=checkbox],.raw-skips");
+    const first = clean() && app.textContent.includes("Select a Codex thread to see its activity.");
+    const send = activity => window.dispatchEvent(new MessageEvent("message", {
+      data: {type:"decision", decision:null, activity}
+    }));
+    send({calls:null, unavailable:true, message:"Saved activity could not be read for this thread."});
+    const afterReadFault = clean() && app.textContent.includes("Saved activity could not be read for this thread.");
+    send({calls:11, skipped:341, message:"Complete output kept.", hookActivity:{kind:"skip",message:"Complete output kept."}});
+    const activity = header() === "11 API calls" && !app.textContent.includes("341") &&
+      !app.textContent.includes("Complete output kept.") && app.textContent.includes("No evaluated output yet.");
     document.body.dataset.result = JSON.stringify({ initial: first, afterReadFault, activity });
     document.title = first && afterReadFault && activity ? "DECISION_EMPTY_READY" : "DECISION_EMPTY_FAILED";
   </script>

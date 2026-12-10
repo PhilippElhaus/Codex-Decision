@@ -137,7 +137,7 @@
     }, 1800);
     setTimeout(() => {
       report.newBatchShown = document.querySelector(".batch-line-number").textContent === String(nextDecision.rows[0].line);
-      report.minimalHeader = document.querySelector(".batch-header").children.length === 3 &&
+      report.minimalHeader = !document.querySelector("input[type=checkbox],.raw-skips") &&
         document.querySelectorAll(".card-kicker,.batch-summary,.batch-legend").length === 0 &&
         document.querySelector(".batch-title").textContent === `0 / ${nextDecision.totals.seen} removed` &&
         document.querySelector(".activity-counts") !== null;
@@ -150,7 +150,7 @@
       window.dispatchEvent(new MessageEvent("message", {data:{type:"activity",
         activity:{calls:17,skipped:203,message:"Synthetic skip explanation"}}}));
       report.activityUpdates = document.querySelector(".activity-counts").textContent ===
-        "17 API requests · 203 skipped outputs";
+        "17 API calls";
       report.activityPreservesRows = existingRow === document.querySelector(".batch-row") &&
         existingFill.style.width === fillWidth;
       window.scrollTo(0, 200);

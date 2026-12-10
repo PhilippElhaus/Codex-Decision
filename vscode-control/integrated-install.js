@@ -43,22 +43,27 @@ function linuxPath(filename) {
     !/[\r\n\0]/.test(filename) && path.posix.normalize(filename) === filename;
 }
 
+function trustWorkspace(vscode) {
+  const editor = vscode.window.activeTextEditor?.document.uri;
+  const folders = vscode.workspace.workspaceFolders;
+  const folder = (editor && vscode.workspace.getWorkspaceFolder?.(editor)) ??
+    (folders?.length === 1 ? folders[0] : undefined);
+  return folder?.uri.fsPath;
+}
+
 // Trust belongs to the app-server that executes tools in this workspace.
 // The installer still uses the host's bundled CLI for plugin management.
 async function inspectHookTrust(vscode, installation) {
   try {
     const { decisionctl, pluginId, codex, convert, execute } = installation;
-    const editor = vscode.window.activeTextEditor?.document.uri;
-    const folders = vscode.workspace.workspaceFolders;
-    const folder = (editor && vscode.workspace.getWorkspaceFolder?.(editor)) ??
-      (folders?.length === 1 ? folders[0] : undefined);
+    const workspace = trustWorkspace(vscode);
     if (!/^codex-decision@[A-Za-z0-9_-]+$/.test(pluginId) || !decisionctl || !codex) {
       return "unavailable";
     }
-    if (!folder?.uri.fsPath) return "no-workspace";
+    if (!workspace) return "no-workspace";
     const override = vscode.workspace.getConfiguration("chatgpt").get("cliExecutable");
     const executable = typeof override === "string" && override.trim() ? override : codex;
-    const cwd = await convert(folder.uri.fsPath);
+    const cwd = await convert(workspace);
     const { stdout } = await execute(decisionctl, [
       "check-hook-trust", "--codex", executable, "--cwd", cwd, "--plugin-id", pluginId, "--json",
     ], { timeout: 40_000, maxBuffer: 16_384, windowsHide: true });
@@ -201,4 +206,4 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
     backend: platform === "win32" ? "wsl" : "linux", distro, execute, convert };
 }
 
-module.exports = { ensureIntegratedInstall, inspectHookTrust, remoteDataKey, runInstaller };
+module.exports = { ensureIntegratedInstall, inspectHookTrust, trustWorkspace, remoteDataKey, runInstaller };

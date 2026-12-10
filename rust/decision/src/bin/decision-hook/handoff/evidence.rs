@@ -1,7 +1,5 @@
 use super::*;
 use serde::Serialize;
-#[path = "file.rs"]
-mod file;
 
 #[path = "observation.rs"]
 mod observation;
@@ -92,7 +90,7 @@ impl Observation {
 }
 
 fn read(logs: &Path) -> Result<Vec<Observation>, String> {
-    let Some(bytes) = file::read(&logs.join(FILE), MAX_STATE)? else {
+    let Some(bytes) = private_record::read(&logs.join(FILE), MAX_STATE)? else {
         return Ok(Vec::new());
     };
     let state = strict_json::parse(&bytes).map_err(|_| "invalid handoff state")?;
@@ -168,6 +166,6 @@ pub(super) fn original(data_dir: &Path, event: &Value, row: &Observation) -> Opt
         &json!({"session_id":event["session_id"],"tool_use_id":row.call}),
     )
     .ok()?;
-    let bytes = file::read(&path, MAX_SOURCE).ok()??;
+    let bytes = private_record::read(&path, MAX_SOURCE).ok()??;
     (digest(&bytes) == row.original_digest).then_some(path)
 }

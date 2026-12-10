@@ -34,7 +34,9 @@ test("composer and panel share concurrent and unchanged activity file reads", as
   };
   try {
     const [composer, panel] = await Promise.all([core.readSessionActivity(directory), readPanelActivity(directory)]);
-    assert.equal(composer.calls, 3); assert.equal(panel.calls, 3);
+    assert.equal(composer.calls, 3);
+    assert.equal(panel.calls, 1, "the legacy ledger confirms one completed evaluation");
+    assert.ok(panel.totals.partialCounters.includes("calls"));
     assert.equal(reads, 1);
     await core.readSessionActivity(directory); await readPanelActivity(directory);
     assert.equal(reads, 1, "unchanged polling reuses parsed activity");

@@ -2,7 +2,6 @@
 
 const vscode = require("vscode");
 const { readLatestPanelDecision, readPanelActivity } = require("./panel-state");
-const { readRawSkipPreference, writeRawSkipPreference } = require("./raw-skip-state");
 
 const VIEW_ID = "codexDecisionDecision";
 const MIN_SETTLED_MS = 1000;
@@ -12,26 +11,24 @@ const PERCENT_FADE_MS = 180;
 const MIN_DISPLAY_MS = BAR_FILL_MS + PERCENT_FADE_MS + MIN_SETTLED_MS;
 
 class LatestDecisionProvider {
-  constructor(extensionUri, dataDirectory, now = () => Date.now(), onFault = () => {}, options = {}) {
+  constructor(extensionUri, dataDirectory, now = () => Date.now(), onFault = () => {}, triageFailure = null) {
     this.extensionUri = extensionUri;
     this.dataDirectory = dataDirectory;
     this.now = now;
     this.onFault = onFault;
-    this.rootDataDirectory = options.rootDataDirectory || (() => null);
-    this.workComplete = options.workComplete || null;
+    this.triageFailure = triageFailure;
+    this.displayedFailureId = null;
+    this.reviews = new Map();
     this.view = null;
     this.timer = null;
     this.pending = null;
     this.cache = {};
-    this.rawCache = {};
-    this.rawToggle = null;
     this.lastMessage = "";
     this.lastActivity = "";
     this.displayedDecision = null;
     this.lastDecisionId = null;
     this.nextDecisionAt = 0;
     this.directory = undefined;
-    this.rootDirectory = undefined;
     this.generation = 0;
     this.awaitingReady = false;
   }
@@ -40,6 +37,7 @@ class LatestDecisionProvider {
     this.view = view;
     this.generation += 1;
     this.awaitingReady = true;
+    this.displayedFailureId = null;
     this.lastMessage = "";
     this.lastActivity = "";
     const webview = view.webview;
@@ -56,20 +54,10 @@ class LatestDecisionProvider {
         this.lastActivity = "";
         this.lastDecisionId = null;
         this.nextDecisionAt = 0;
+        this.displayedFailureId = null;
         void this.refresh();
       }
-      if (this.view === view && !this.awaitingReady && message?.type === "set-raw-skips" &&
-          typeof message.enabled === "boolean") {
-        let selected, root;
-        try { selected = this.dataDirectory(); root = this.rootDataDirectory(); } catch { return; }
-        // A click on a stale panel must not enable capture for a newly selected thread.
-        const pendingScope = this.rawToggle && message.scope === this.rawToggle.scope;
-        if ((message.scope === this.generation || pendingScope) &&
-            selected === this.directory && root === this.rootDirectory) {
-          void this.setRawSkips(message.enabled);
-        }
-        else void this.refresh();
-      }
+      if (message?.type === "triageFailure") return this.reviewFailure(view, message);
     });
     const visibility = view.onDidChangeVisibility(() => {
       if (this.view !== view) return;
@@ -101,22 +89,43 @@ class LatestDecisionProvider {
     this.nextDecisionAt = 0;
   }
 
+  async reviewFailure(view, { id, scope }) {
+    const directory = this.directory;
+    const current = () => view === this.view && view.visible && !this.awaitingReady &&
+      scope === this.generation && id === this.displayedFailureId && directory === this.dataDirectory();
+    if (!this.triageFailure || !directory || typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id)) return;
+    const key = `${directory}/${id}`;
+    try {
+      if (!current() || ["running", "done"].includes(this.reviews.get(key))) return;
+      if (!this.reviews.has(key) && this.reviews.size >= 64) {
+        const oldest = [...this.reviews].find(([, state]) => state !== "running");
+        if (!oldest) return;
+        this.reviews.delete(oldest[0]);
+      }
+      this.reviews.set(key, "running");
+      void this.refresh();
+      if (await this.triageFailure(directory, id, current)) this.reviews.set(key, "done");
+      else this.reviews.delete(key);
+    } catch {
+      this.reviews.set(key, "error");
+    }
+    if (this.view?.visible) void this.refresh();
+  }
+
   async refresh() {
-    if (!this.view?.visible || this.awaitingReady || this.rawToggle) return;
-    let directory, rootDirectory;
+    if (!this.view?.visible || this.awaitingReady) return;
+    let directory;
     let directoryFault = false;
-    try { directory = this.dataDirectory(); rootDirectory = this.rootDataDirectory(); }
+    try { directory = this.dataDirectory(); }
     catch {
       directoryFault = true;
       directory = null;
-      rootDirectory = null;
     }
-    if (directory !== this.directory || rootDirectory !== this.rootDirectory) {
+    if (directory !== this.directory) {
       this.directory = directory;
-      this.rootDirectory = rootDirectory;
       this.generation += 1;
       this.cache = {};
-      this.rawCache = {};
+      this.displayedFailureId = null;
       this.lastMessage = "";
       this.lastActivity = "";
       this.displayedDecision = null;
@@ -128,7 +137,7 @@ class LatestDecisionProvider {
     const view = this.view;
     const current = () => {
       if (generation !== this.generation || view !== this.view) return false;
-      try { return directory === this.dataDirectory() && rootDirectory === this.rootDataDirectory(); }
+      try { return directory === this.dataDirectory(); }
       catch { return directoryFault; }
     };
     const task = (async () => {
@@ -138,16 +147,15 @@ class LatestDecisionProvider {
       try {
         if (directoryFault) throw new Error("Decision data directory is unavailable");
         const refreshDecision = this.now() >= this.nextDecisionAt;
-        const [decision, activity, workComplete] = await Promise.all([
+        const [decision, activity] = await Promise.all([
           directory ? refreshDecision ? readLatestPanelDecision(directory, this.cache) : this.displayedDecision : null,
-          directory ? readPanelActivity(directory, this.rawCache) : rootDirectory ?
-            readRawSkipPreference(rootDirectory).then(enabled => ({ rawSkips: { enabled: enabled ?? false, entries: [] } }))
-              .catch(() => ({ rawSkips: { enabled: false, entries: [], unavailable: true } })) : null,
-          directory && this.workComplete ? Promise.resolve().then(() => this.workComplete()).catch(() => false) : false,
+          directory ? readPanelActivity(directory, this.cache) : null,
         ]);
         if (!current()) return;
-        if (activity?.rawSkips) activity.rawSkips.scope = generation;
-        if (activity && this.workComplete) activity.workComplete = workComplete === true;
+        if (activity?.triageFailure) {
+          const state = this.reviews.get(`${directory}/${activity.triageFailure.id}`);
+          if (state) activity.triageFailure = { ...activity.triageFailure, state };
+        }
         this.onFault(null);
         serialized = refreshDecision ? JSON.stringify(decision) : this.lastMessage;
         activitySerialized = JSON.stringify(activity);
@@ -157,7 +165,7 @@ class LatestDecisionProvider {
       } catch (error) {
         if (!current()) return;
         this.onFault("Latest Decision decision could not be read");
-        const activity = directory ? { unavailable: true, calls: null, skipped: null,
+        const activity = directory ? { unavailable: true, calls: null,
           message: "Saved activity could not be read for this thread." } : null;
         message = { type: "decision", decision: null, ...(activity ? { activity } : {}) };
         serialized = JSON.stringify(null);
@@ -165,11 +173,12 @@ class LatestDecisionProvider {
       }
       if ((serialized !== this.lastMessage || activitySerialized !== this.lastActivity) && view.visible) {
         let delivered;
-        try { delivered = await view.webview.postMessage(message); }
+        try { delivered = await view.webview.postMessage({ ...message, scope: generation }); }
         catch { return; }
         if (delivered === false || !current()) return;
         this.lastMessage = serialized;
         this.lastActivity = activitySerialized;
+        this.displayedFailureId = message.activity?.triageFailure?.id ?? null;
         if (message.type === "activity") return;
         this.displayedDecision = message.decision;
         if (message.decision?.id !== undefined && message.decision.id !== this.lastDecisionId) {
@@ -185,41 +194,6 @@ class LatestDecisionProvider {
     try { return await task; } finally {
       this.pending = null;
       if (generation !== this.generation && this.view?.visible) void this.refresh();
-    }
-  }
-
-  async setRawSkips(enabled) {
-    let directory, rootDirectory;
-    try { directory = this.dataDirectory(); rootDirectory = this.rootDataDirectory(); } catch { return; }
-    if ((!directory && !rootDirectory) || !this.view?.visible) return;
-    const view = this.view;
-    if (this.rawToggle) {
-      if (directory === this.rawToggle.directory && rootDirectory === this.rawToggle.rootDirectory &&
-          view === this.rawToggle.view) this.rawToggle.enabled = enabled;
-      return;
-    }
-    const toggle = { directory, rootDirectory, view, scope: this.generation, enabled };
-    this.rawToggle = toggle;
-    this.generation += 1;
-    try {
-      for (;;) {
-        const desired = toggle.enabled;
-        if (directory) await writeRawSkipPreference(directory, desired);
-        if (rootDirectory && rootDirectory !== directory) await writeRawSkipPreference(rootDirectory, desired);
-        if (toggle.enabled === desired) break;
-      }
-      this.rawCache = {};
-    } catch {
-      if (view === this.view) {
-        try {
-          await view.webview.postMessage({ type: "raw-skips-error",
-            message: "Cannot save the skipped output setting." });
-        } catch { /* The webview may have closed while saving. */ }
-      }
-    } finally {
-      this.rawToggle = null;
-      this.lastActivity = "";
-      void this.refresh();
     }
   }
 

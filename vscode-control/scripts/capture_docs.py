@@ -97,7 +97,7 @@ def chromium_capture() -> None:
             page.close()
             for state, name, height, count, expected in (
                 ('fifty', 'decision-panel.png', 900, 50, ('47 / 50 removed',)),
-                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', 'Why outputs were skipped', 'Observed outputs')),
+                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', '2 API calls', 'Outputs evaluated', 'Outputs shortened', 'Lines removed')),
             ):
                 page = browser.new_page(viewport={'width': 1200, 'height': height})
                 page.goto((ROOT.parent / 'tests/browser/decision_panel_harness.html').as_uri() + f'?{state}&capture')
@@ -112,15 +112,6 @@ def chromium_capture() -> None:
                 })
                 print(name)
                 page.close()
-            page = browser.new_page(viewport={'width': 1200, 'height': 850})
-            page.goto((ROOT.parent / 'tests/browser/decision_panel_raw_harness.html').as_uri())
-            page.wait_for_function('document.title === "DECISION_RAW_READY"')
-            assert all(json.loads(page.locator('body').get_attribute('data-result')).values())
-            assert page.locator('#raw-skips-toggle').is_checked()
-            assert page.locator('.raw-skip-entry').count() == 2
-            page.screenshot(path=str(IMAGES / 'decision-skipped-raw.png'))
-            print('decision-skipped-raw.png')
-            page.close()
         finally:
             browser.close()
 
@@ -176,7 +167,7 @@ def main() -> None:
         panel_address = 'file:///' + quote(windows_path(ROOT.parent / 'tests/browser/decision_panel_harness.html').replace('\\', '/'), safe='/:')
         for state, name, height, row_count, expected in (
             ('fifty', 'decision-panel.png', 900, 50, ('47 / 50 removed',)),
-                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', 'Why outputs were skipped', 'Observed outputs')),
+                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', '2 API calls', 'Outputs evaluated', 'Outputs shortened', 'Lines removed')),
         ):
             panel = IMAGES / name
             result = subprocess.run([

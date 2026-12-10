@@ -37,8 +37,7 @@ function completeRelevancePolicy(value = {}) {
 function describeHookActivity(enabled, health) {
   if (!enabled) return { kind: "disabled", message: "Decision is off for this thread." };
   if (health?.fault) return { kind: "error", message: health.fault };
-  if (!health) return { kind: "waiting", message: "Waiting for tool output.",
-    detail: "If no activity appears, check /hooks. Then start a new thread." };
+  if (!health) return { kind: "waiting", message: "Waiting for tool output." };
   const latest = Math.max(health.last_skip_ms || 0, health.last_success_ms || 0);
   if (health.last_error_ms > 0 && health.last_error_ms >= latest) {
     return { kind: "error", message: "Hook error. Full output kept.",

@@ -123,29 +123,30 @@ fn process_event_once(
     config: &Config,
     provider_failed: &mut bool,
 ) -> Result<Value, String> {
+    let skipped = |reason| skip_event(scoped, reason, None);
     if event.get("hook_event_name").and_then(Value::as_str) != Some("PostToolUse") {
-        return skip_event(scoped, event, "unsupported_event");
+        return skipped("unsupported_event");
     }
     let Some(route) = route(event, config) else {
-        return skip_event(scoped, event, "unsupported_route");
+        return skipped("unsupported_route");
     };
     let Some(source) = prepared.source() else {
-        return skip_event(scoped, event, "unsupported_result");
+        return skipped("unsupported_result");
     };
     usage::source(source);
     if source.len() < config.min_chars {
-        return skip_event(scoped, event, "small");
+        return skipped("small");
     }
     if source.len() > config.max_chars {
-        return skip_event(scoped, event, "large");
+        return skipped("large");
     }
     if !json_limit::within(&event["tool_input"], 256 * 1024)? {
-        return skip_event(scoped, event, "tool_input_budget");
+        return skipped("tool_input_budget");
     }
     let line_count =
         source.bytes().filter(|byte| *byte == b'\n').count() + usize::from(!source.ends_with('\n'));
     if line_count > MAX_SOURCE_LINES {
-        return skip_event(scoped, event, "line_budget");
+        return skipped("line_budget");
     }
     remaining()?;
     let mut lines = source_lines(source);
@@ -155,7 +156,7 @@ fn process_event_once(
     // An exact source read already stays local. Do not mistake source syntax
     // or an unrelated unreadable transcript for an evaluation opportunity.
     if matches!(format, FormatDecision::Keep("exact_content")) {
-        return skip_event(scoped, event, "exact_content");
+        return skipped("exact_content");
     }
     let privacy = if sensitive_source(source) {
         Some("protected_output")
@@ -167,20 +168,20 @@ fn process_event_once(
         None
     };
     if let Some(detail) = privacy {
-        return skip_event_with_detail(scoped, event, "sensitive", detail);
+        return skip_event(scoped, "sensitive", Some(detail));
     }
     if lines.is_empty() {
-        return skip_event(scoped, event, "structured_or_empty");
+        return skipped("structured_or_empty");
     }
     protect_neighbors(&mut lines);
     if !lines
         .iter()
         .any(|line| line.eligible && line.protected_reason.is_none())
     {
-        return skip_event(scoped, event, "no_eligible_lines");
+        return skipped("no_eligible_lines");
     }
     if let FormatDecision::Keep(reason) = format {
-        return skip_event(scoped, event, reason);
+        return skipped(reason);
     }
     let tool = event["tool_name"].as_str().unwrap_or("");
     if config.mode == "replace"
@@ -188,16 +189,16 @@ fn process_event_once(
         && mcp_tool(tool)
         && !(matches!(format, FormatDecision::Direct(_)) && prepared.supported_lab_command())
     {
-        return skip_event(scoped, event, "mcp_replacement_disabled");
+        return skipped("mcp_replacement_disabled");
     }
     let user_task = match task_context(event) {
         Ok(task) => task,
-        Err(()) => return skip_event(scoped, event, "unsafe_task_context"),
+        Err(()) => return skipped("unsafe_task_context"),
     };
     let has_user_task = user_task.is_some();
     let task = user_task.unwrap_or_else(|| fallback_task(event));
     if has_user_task && exhaustive_task(&task) {
-        return skip_event(scoped, event, "exhaustive_task");
+        return skipped("exhaustive_task");
     }
     if config.mode == "replace"
         && has_user_task
@@ -210,7 +211,7 @@ fn process_event_once(
             !event["tool_response"].is_string(),
         )
     {
-        return skip_event(scoped, event, "insufficient_savings");
+        return skipped("insufficient_savings");
     }
     let connection = Connection::load(data_dir, config).map_err(|error| {
         *provider_failed = error == "missing credential";
@@ -265,7 +266,7 @@ fn process_event_once(
                 "choice_kept_full_output",
                 config.never_delete_logs,
             )?;
-            return skip_event(scoped, event, "choice_kept_full_output");
+            return skipped("choice_kept_full_output");
         }
         (kind, Some(gate_record))
     };
@@ -284,7 +285,7 @@ fn process_event_once(
                 config.never_delete_logs,
             )?;
         }
-        return skip_event(scoped, event, "no_eligible_lines");
+        return skipped("no_eligible_lines");
     }
     let batches = match relevance_requests(&task, command(event), &kind, &lines, &config.model) {
         Ok(batches) => batches,
@@ -300,7 +301,7 @@ fn process_event_once(
                     config.never_delete_logs,
                 )?;
             }
-            return skip_event(scoped, event, "relevance_budget");
+            return skipped("relevance_budget");
         }
     };
     let receipt_id = Uuid::new_v4().simple().to_string();

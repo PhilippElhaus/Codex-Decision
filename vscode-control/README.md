@@ -4,7 +4,7 @@ The integrated extension contains the native Decision hook, skill, composer cont
 
 Install the release VSIX through **Extensions → … → Install from VSIX…** in Visual Studio Code. Reload after integration repair. Review the current hook in `/hooks` when Codex requires trust. **Decision: Check Integration (May Install Hook)** verifies the UI patch after hook bootstrap. It is not a read-only audit command. Use **Decision: Repair Integration** to apply the verified UI patch or reopen the panel.
 
-Connect through OpenAI Decisions, TypeSafe Jev, or a compatible custom endpoint. Saved secrets stay private. Click **decision** to change the selected thread. Settings apply to the installation. The panel provides Latest, Totals, and optional local skipped-output capture.
+Connect through OpenAI Decisions, TypeSafe Jev, or a compatible custom endpoint. Saved secrets stay private. Click **decision** to change the selected thread. Settings apply to the installation. The panel shows the latest line evaluation and per-thread totals for evaluated outputs, shortened outputs, and removed lines.
 
 Decision watches the installed Codex files and repairs the composer on supported builds, including after a partial reinstall. A newly unsupported build keeps the hook available and triggers a stable-release check. The VSIX keeps the control, hook, CLI and skill on the same release and refreshes standard MCP registrations that use an older hook. Start a new thread to load an updated hook. Automatic updates verify the package size and SHA-256 and offer a window reload. Disable `codexDecision.autoUpdate` for manual checks.
 

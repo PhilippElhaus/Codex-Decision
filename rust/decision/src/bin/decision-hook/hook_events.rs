@@ -42,6 +42,9 @@ pub(super) fn dispatch(
         "SessionStart" | "SubagentStart" | "Interrupt" => Ok(json!({})),
         _ => {
             ensure_dir(&data.join("sessions"))?;
+            if name == "PostToolUse" {
+                let _ = failed_test::capture(scoped, event);
+            }
             if recover && name == "PostToolUse" {
                 let _ = interruption::process(data, scoped, event, config);
             }

@@ -6,7 +6,7 @@ These guides describe the checked-in application. Version authorities are the pl
 | --- | --- |
 | Install, update, and recover | [Installation](setup/installation.md) |
 | Keys, custom endpoints, authentication, and CA trust | [Providers](setup/providers.md) |
-| Composer, settings, panel, and raw inspector | [Using Decision](reference/usage.md) |
+| Composer, settings, and panel | [Using Decision](reference/usage.md) |
 | Defaults and configuration precedence | [Configuration](reference/configuration.md) |
 | Eligible output, judgments, and failures | [Filtering](reference/filtering.md) |
 | Ranked source blocks and Codex MCP registration | [Context ranking](reference/context-ranking.md) |

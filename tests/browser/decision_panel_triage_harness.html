@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Decision failed test triage</title>
+  <link rel="stylesheet" href="../../vscode-control/webview/decision-panel.css">
+  <script>
+    const sent = [];
+    window.acquireVsCodeApi = () => ({postMessage: message => sent.push(message)});
+  </script>
+</head>
+<body>
+  <main id="app"></main>
+  <script src="../../vscode-control/webview/decision-totals.js"></script>
+  <script src="../../vscode-control/webview/decision-panel.js"></script>
+  <script>
+    const app = document.getElementById("app");
+    const button = () => app.querySelector(".triage-failure");
+    const clicks = () => sent.filter(message => message.type === "triageFailure");
+    const select = mode => app.querySelector(`[data-panel-mode="${mode}"]`).click();
+    const send = (triageFailure, scope = 4) => window.dispatchEvent(new MessageEvent("message", {
+      data:{type:"activity",scope,activity:{calls:2,totals:{completed:0,replaced:0,linesActuallyOmitted:0},triageFailure}}
+    }));
+    const failure = {id:"a".repeat(64),name:"cargo test parser_round_trip"};
+    const report = {initiallyHidden:!button()};
+    send(failure);
+    if (location.search === "?preview") {
+      document.title = "DECISION_TRIAGE_PREVIEW";
+    } else {
+      report.offeredLocally = clicks().length === 0 && button().textContent === "Triage failure" &&
+        app.querySelector(".failure-name").textContent === failure.name &&
+        app.querySelector(".batch-meta").textContent === "2 API calls" && !app.querySelector(".empty-status");
+      button().focus();
+      send(failure);
+      report.keyboardFocus = document.activeElement === button();
+      button().click();
+      button().click();
+      const request = clicks()[0];
+      report.clickSendsOnlyIdAndScope = clicks().length === 1 && request.id === failure.id && request.scope === 4 &&
+        Object.keys(request).sort().join() === "id,scope,type";
+      send(failure);
+      report.pending = button().disabled && button().textContent === "Reviewing…";
+      send({...failure,state:"running"});
+      report.running = button().disabled;
+      send({...failure,state:"error"});
+      report.retryAvailable = !button().disabled && button().textContent === "Retry triage";
+      button().click();
+      send({...failure,state:"done"});
+      report.reviewed = button().disabled && button().textContent === "Reviewed" && clicks().length === 2;
+      select("totals");
+      report.totalsUnaffected = !button() && app.querySelectorAll("[data-metric]").length === 3;
+      select("latest");
+      send(undefined, 5);
+      report.cleared = !button() && !app.textContent.includes(failure.name);
+      const name = "test <img src=x onerror=alert(1)> " + "x".repeat(200);
+      send({id:"b".repeat(64),name,excerpt:true}, 5);
+      report.safeExcerpt = app.querySelector(".failure-name").textContent === name && !app.querySelector("img") &&
+        app.querySelector(".failure-label").textContent.includes("excerpt") &&
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+      button().click();
+      report.newThread = clicks().at(-1).scope === 5 && clicks().at(-1).id === "b".repeat(64);
+      document.body.dataset.result = JSON.stringify(report);
+      document.title = Object.values(report).every(Boolean) ? "DECISION_TRIAGE_READY" : "DECISION_TRIAGE_FAILED";
+    }
+  </script>
+</body>
+</html>

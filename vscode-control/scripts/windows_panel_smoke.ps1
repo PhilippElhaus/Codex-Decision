@@ -29,7 +29,7 @@ try {
     $files = @('package.json', 'config-contract.json', 'core.js', 'extension.js', 'panel.js', 'panel-state.js',
         'integration.js', 'integrated-install.js', 'native-command.js', 'activity-reference.js',
         'activity-cache.js', 'probe-reference.js', 'assistance-client.js', 'assistance.js', 'updates.js', 'delivery-report.js',
-        'raw-skip-state.js', 'session-work.js', 'private-paths.js', 'private-records.js', 'publication-journal.js', 'schema.js', 'providers.js', 'provider-transport.js', 'icon.png', 'LICENSE', 'README.md', 'media\decision-panel.svg',
+        'private-paths.js', 'private-records.js', 'publication-journal.js', 'schema.js', 'providers.js', 'provider-transport.js', 'icon.png', 'LICENSE', 'README.md', 'media\decision-panel.svg',
         'webview\decision-control.js', 'webview\decision-settings.js', 'webview\decision-totals.js', 'webview\decision-panel.js', 'webview\decision-panel.css')
     foreach ($file in $files) {
         $source = Join-Path $repository ('vscode-control\' + $file)
@@ -52,12 +52,10 @@ try {
     [IO.File]::WriteAllText($providerPath, $source.Replace($needle, $needle + ' globalThis.__decisionPanelTestProvider = this;'), $utf8)
     $rendererPath = Join-Path $control 'webview\decision-panel.js'
     $source = [IO.File]::ReadAllText($rendererPath)
-    $needle = '    receiveResult(event.data);'
-    if (-not $source.Contains($needle)) { throw 'Renderer instrumentation anchor changed.' }
-    $ack = ' vscode.postMessage({type:"decision-test-rendered", id:latestDecision?.id || null, rows:document.querySelectorAll(".batch-row").length, kept:document.querySelectorAll(".batch-row.keep").length, unscored:[...document.querySelectorAll(".batch-row.unscored")].map(row => ({score:row.querySelector(".batch-value").textContent, title:row.title})), title:document.querySelector(".batch-title")?.textContent || "Decision", status:document.querySelector(".batch-status")?.textContent || null, activity:(document.querySelector(".activity-counts")?.textContent || "") + " " + (document.querySelector(".empty")?.textContent || ""), layout:document.querySelector(".batch-list") ? getComputedStyle(document.querySelector(".batch-list")).display : null, tenCharacterBars:[...document.querySelectorAll(".batch-bar-fill,.batch-bar-empty")].every(node => [...node.textContent].length === 10), compactRows:[...document.querySelectorAll(".batch-row")].every(node => node.getBoundingClientRect().height <= 28), mode:document.querySelector(".panel-tab[aria-pressed=true]")?.dataset.panelMode, metrics:Object.fromEntries([...document.querySelectorAll("[data-metric]")].map(node => [node.dataset.metric,node.querySelector("dd").textContent]))});'
-    $source = $source.Insert($source.LastIndexOf($needle) + $needle.Length, $ack)
+    $ack = ' vscode.postMessage({type:"decision-test-rendered", id:latestDecision?.id || null, rows:document.querySelectorAll(".batch-row").length, kept:document.querySelectorAll(".batch-row.keep").length, unscored:[...document.querySelectorAll(".batch-row.unscored")].map(row => ({score:row.querySelector(".batch-value").textContent, title:row.title})), title:document.querySelector(".batch-title")?.textContent || "Decision", status:document.querySelector(".batch-status")?.textContent || null, activity:document.querySelector(".activity-counts")?.textContent, empty:document.querySelector(".empty-status")?.textContent, layout:document.querySelector(".batch-list") ? getComputedStyle(document.querySelector(".batch-list")).display : null, tenCharacterBars:[...document.querySelectorAll(".batch-bar-fill,.batch-bar-empty")].every(node => [...node.textContent].length === 10), compactRows:[...document.querySelectorAll(".batch-row")].every(node => node.getBoundingClientRect().height <= 28), mode:document.querySelector(".panel-tab[aria-pressed=true]")?.dataset.panelMode, metrics:Object.fromEntries([...document.querySelectorAll("[data-metric]")].map(node => [node.dataset.metric,node.querySelector("dd").textContent]))});'
     $readyNeedle = 'vscode.postMessage({ type: "ready" });'
-    $switchListener = 'window.addEventListener("message", (event) => { if (event.data?.type === "decision-test-switch") { app.querySelector("button[data-panel-mode=" + event.data.mode + "]").click();' + $ack + '} });'
+    if (-not $source.Contains($readyNeedle)) { throw 'Renderer instrumentation anchor changed.' }
+    $switchListener = 'window.addEventListener("message", ({data}) => { if (data?.type === "decision-test-switch") app.querySelector("button[data-panel-mode=" + data.mode + "]").click(); if (["decision", "activity", "decision-test-switch"].includes(data?.type)) {' + $ack + '} });'
     [IO.File]::WriteAllText($rendererPath, $source.Replace($readyNeedle, $switchListener + $readyNeedle), $utf8)
     [IO.File]::WriteAllText((Join-Path $profile 'User\settings.json'), (@{
         'telemetry.telemetryLevel' = 'off'; 'update.mode' = 'none'; 'extensions.autoUpdate' = $false;
@@ -115,7 +113,7 @@ exports.run = async () => {
       await provider.refresh();
       await until(() => acknowledged?.id === id);
       assert.equal(acknowledged.rows, 2);
-      assert.match(acknowledged.activity, /0 API requests \u00b7 0 skipped outputs/);
+      assert.equal(acknowledged.activity, "0 API calls");
       assert.equal(acknowledged.title, "0 / 2 removed");
       assert.equal(acknowledged.layout, "grid", "the panel stylesheet must load under the CSP");
       assert.equal(acknowledged.tenCharacterBars, true);
@@ -145,18 +143,15 @@ exports.run = async () => {
       request_cancelled:0,request_failures:1,skip_reasons_partial:false,skip_details_partial:false}));
     acknowledged = null;
     await provider.refresh();
-    await until(() => acknowledged?.activity?.includes("9 API requests"));
-    assert.match(acknowledged.activity, /341 skipped outputs/);
+    await until(() => acknowledged?.activity?.includes("9 API calls"));
+    assert.equal(acknowledged.activity, "9 API calls");
     assert.equal(acknowledged.rows,2);
     result.checks.push("live counters update while saved result rows remain visible");
     acknowledged = null;
     await provider.view.webview.postMessage({type:"decision-test-switch",mode:"totals"});
     await until(() => acknowledged?.mode === "totals");
-    assert.equal(acknowledged.metrics.calls,"9");
-    assert.equal(acknowledged.metrics.skipped,"341");
-    assert.equal(acknowledged.metrics.responsesReceived,"8");
-    assert.equal(acknowledged.metrics.responsesValidated,"8");
-    assert.equal(acknowledged.metrics.requestFailures,"1");
+    assert.equal(acknowledged.activity, "9 API calls");
+    assert.deepEqual(Object.keys(acknowledged.metrics), ["completed", "replaced", "linesActuallyOmitted"]);
     assert.equal(acknowledged.rows,0);
     await vscode.commands.executeCommand("codexDecision.bridge", {action:"status",viewId:"native-view",sessionId:"native-two",focused:true});
     await provider.pending;
@@ -164,30 +159,30 @@ exports.run = async () => {
     provider.lastMessage = "";
     provider.nextDecisionAt = 0;
     await provider.refresh();
-    await until(() => acknowledged?.mode === "totals" && acknowledged.metrics.calls === "0");
+    await until(() => acknowledged?.mode === "totals" && acknowledged.activity === "0 API calls");
     await vscode.commands.executeCommand("codexDecision.bridge", {action:"status",viewId:"native-view",sessionId:"native-one",focused:true});
     await provider.pending;
     acknowledged = null;
     provider.lastMessage = "";
     provider.nextDecisionAt = 0;
     await provider.refresh();
-    await until(() => acknowledged?.mode === "totals" && acknowledged.metrics.calls === "9");
+    await until(() => acknowledged?.mode === "totals" && acknowledged.activity === "9 API calls");
     const totalsGeneration = provider.generation;
     acknowledged = null;
     provider.view.webview.html = provider.view.webview.html + "<!-- totals restoration -->";
     await until(() => provider.generation > totalsGeneration && !provider.awaitingReady);
-    await until(() => acknowledged?.mode === "totals" && acknowledged.metrics.calls === "9");
+    await until(() => acknowledged?.mode === "totals" && acknowledged.activity === "9 API calls");
     result.checks.push("Totals remembers its view and follows durable counters across session switches and webview reload");
     await fs.writeFile(path.join(one,"stats.json"), '{"calls":"corrupt"}');
     acknowledged = null;
     await provider.refresh();
-    await until(() => acknowledged?.status === "Saved activity unavailable");
-    assert.equal(acknowledged.metrics.calls,"\u2014");
+    await until(() => acknowledged?.empty === "Saved activity could not be read for this thread.");
+    assert.deepEqual(acknowledged.metrics, {});
     assert.equal(provider.dataDirectory(),one);
     await fs.rm(path.join(one,"stats.json"));
     acknowledged = null;
     await provider.refresh();
-    await until(() => acknowledged?.status === "Saved totals" && acknowledged.metrics.calls === "9");
+    await until(() => acknowledged?.activity === "9 API calls" && Object.hasOwn(acknowledged.metrics, "completed"));
     result.checks.push("unreadable activity retains the selected thread and recovers after repair");
     acknowledged = null;
     await provider.view.webview.postMessage({type:"decision-test-switch",mode:"latest"});
@@ -237,17 +232,15 @@ exports.run = async () => {
     acknowledged = null;
     provider.lastMessage = "";
     await provider.refresh();
-    await until(() => acknowledged?.activity?.includes("11 API requests"));
+    await until(() => acknowledged?.rows === 0 && acknowledged.empty === "No evaluated output yet.");
     assert.equal(acknowledged.rows, 0);
-    assert.match(acknowledged.activity, /341 skipped outputs/);
-    assert.match(acknowledged.activity, /Complete output kept/);
-    assert.match(acknowledged.activity, /\u226511 API requests/);
+    assert.equal(acknowledged.empty, "No evaluated output yet.");
+    assert.equal(acknowledged.activity, "\u2014 API calls");
     await provider.view.webview.postMessage({type:"decision-test-switch",mode:"totals"});
     await until(() => acknowledged?.mode === "totals");
-    assert.equal(acknowledged.metrics.calls,"\u226511");
-    assert.equal(acknowledged.metrics.responsesReceived,"\u2014");
+    assert.equal(acknowledged.activity, "\u2014 API calls");
     assert.equal(acknowledged.metrics.linesActuallyOmitted,"\u2014");
-    result.checks.push("empty panel explains classification requests and skipped outputs under the real webview CSP");
+    result.checks.push("empty panel distinguishes unknown legacy API calls from zero under the real webview CSP");
     result.ok = true;
   } catch(error) {
     result.error = error.message;

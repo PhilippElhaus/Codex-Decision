@@ -5,7 +5,6 @@ const path = require("node:path");
 const { validateSessionPath, validateDirectoryPath, readConfig, readSessionActivity, describeHookActivity } = require("./core");
 const {readFileRecord,parseUniqueJson} = require("./private-records");
 const {readPublishedRecord} = require("./publication-journal");
-const { readRawSkipState } = require("./raw-skip-state");
 
 const FILTERS = new Set(["output", "test_build", "search_listing"]);
 const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
@@ -117,15 +116,77 @@ async function readLatestPanelDecision(directory, cache = null) {
   }
 }
 
-async function readPanelActivity(directory, rawCache = null) {
-  const [stats, config, rawSkips] = await Promise.all([
-    readSessionActivity(directory), readConfig(directory),
-    readRawSkipState(directory, rawCache).catch(error => ({ enabled: error.rawCaptureEnabled === true,
-      entries: [], unavailable: true })),
-  ]);
-  const { hookHealth: health, ...totals } = stats;
-  const hookActivity = describeHookActivity(config.enabled, health);
-  return { message: hookActivity.message, hookActivity, calls: stats.calls, skipped: stats.skipped, totals, rawSkips };
+function sentCalls(stats) {
+  if (!stats) return { count: null, partial: true };
+  const { calls, requestCancelled, partialCounters } = stats;
+  if (!partialCounters.includes("calls") && Number.isSafeInteger(calls)) {
+    if (calls === 0) return { count: 0, partial: false };
+    if (Number.isSafeInteger(requestCancelled) && !partialCounters.includes("requestCancelled")) {
+      return { count: calls - requestCancelled, partial: false };
+    }
+  }
+  // An unresolved or historical request intent may never have reached transport.
+  // Validated calls and failed sends are disjoint. HTTP receipts overlap both.
+  const completedOutputs = (stats.completed ?? 0) + (stats.classificationKeptFull ?? 0);
+  const count = Math.max(stats.responsesReceived ?? 0, (stats.responsesValidated ?? 0) +
+    (stats.requestFailures ?? 0), completedOutputs);
+  return { count: count || null, partial: true };
 }
 
-module.exports = { parsePanelDecision, readLatestPanelDecision, readPanelActivity };
+// Only the command and ID cross into the webview. Re-open the private original
+// when the user asks for triage, even if the cached offer still looks current.
+async function readCapturedTestFailure(directory, summaryCache) {
+  const logs = path.join(directory, "logs");
+  const filename = path.join(logs, "failed-test.json");
+  await validateSessionPath(directory);
+  await validateSessionPath(logs);
+  if (summaryCache?.failureFingerprint) {
+    const info = await fs.lstat(filename).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (!info) return null;
+    if (info.isFile() && info.nlink === 1 &&
+        (process.platform === "win32" || info.uid === process.getuid() && !(info.mode & 0o077)) &&
+        summaryCache.failureFingerprint === `${filename}:${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}:${info.size}`) {
+      return summaryCache.failureOffer;
+    }
+  }
+  const record = await readFileRecord(filename, 150_000, { strict: true });
+  if (!record) return null;
+  const value = parseUniqueJson(record.bytes);
+  if (!value || value.version !== 1 || Object.keys(value).length !== 5 ||
+      typeof value.id !== "string" || !/^[a-f0-9]{64}$/.test(value.id) ||
+      typeof value.name !== "string" || !value.name.trim() || /\p{Cc}/u.test(value.name) || Buffer.byteLength(value.name) > 512 ||
+      typeof value.output !== "string" || !value.output.trim() || value.output.includes("\0") || Buffer.byteLength(value.output) > 24_000 ||
+      typeof value.excerpt !== "boolean") throw new Error("Invalid captured Decision test failure");
+  const { id, name, output, excerpt } = value;
+  if (!summaryCache) return { id, name, output, excerpt };
+  summaryCache.failureFingerprint = record.fingerprint;
+  summaryCache.failureOffer = { id, name, excerpt };
+  return summaryCache.failureOffer;
+}
+
+async function readPanelActivity(directory, cache = {}) {
+  const [stats, assistance, config] = await Promise.all([
+    readSessionActivity(directory),
+    readSessionActivity(path.join(directory, "assistance")).catch(() => null),
+    readConfig(directory),
+  ]);
+  const filtering = sentCalls(stats);
+  const advisory = sentCalls(assistance);
+  const known = (filtering.count ?? 0) + (advisory.count ?? 0);
+  const partial = filtering.partial || advisory.partial;
+  const calls = Number.isSafeInteger(known) && (known > 0 || !partial) ? known : null;
+  const { completed, replaced, linesActuallyOmitted } = stats;
+  const partialCounters = stats.partialCounters.filter(key =>
+    ["completed", "replaced", "linesActuallyOmitted"].includes(key));
+  if (partial && calls !== null) partialCounters.push("calls");
+  let hookActivity = describeHookActivity(config.enabled, stats.hookHealth);
+  if (hookActivity.kind === "skip") hookActivity = { kind: "ready", message: "Waiting for tool output." };
+  const triageFailure = config.enabled ? await readCapturedTestFailure(directory, cache).catch(() => null) : null;
+  return { calls, totals: { completed, replaced, linesActuallyOmitted, partialCounters },
+    message: hookActivity.message, hookActivity, ...(triageFailure ? { triageFailure } : {}) };
+}
+
+module.exports = { parsePanelDecision, readLatestPanelDecision, readPanelActivity, readCapturedTestFailure };

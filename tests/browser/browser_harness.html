@@ -115,7 +115,7 @@
       queueMicrotask(() => window.dispatchEvent(new MessageEvent("message", { data: {
         type: "codex-decision-reply", id: request.id,
         status: { custom_provider: window.__jevHarnessCustomProvider, provider: window.__jevHarnessProvider, providerKeys: window.__jevHarnessProviderKeys, fallbackEnabled: window.__jevHarnessFallback, enabled: !waitingForThread && outputEnabled, sessionPending: waitingForThread, configurationError: waitingForThread && request.expectsLocalSession ? "Codex session could not be identified" : null, needsKey, keyTest, keySaved, externalOpen: request.action === "openProvider" ? window.__jevHarnessExternalOpen : undefined, settings, health, hookHealth, hookActivity: window.__jevHarnessHookActivity, expectedHookVersion: "0.8.1", viewStartedAt, classificationPulse, mode, recent: freshView ? "No decision recorded yet" : history[0],
-          history: freshView ? [] : history,
+          history: freshView ? [] : history, integrationFault: window.__jevHarnessIntegrationFault,
           stats: freshView ? { calls: 0, candidates: 0, kept: 0, replaced: 0, checkedChars: 0, elapsedMs: 0, completed: 0 } : stats },
       } })));
     } });
@@ -401,11 +401,9 @@
       hookHealth = { ...hookHealth, last_seen_ms: savedHookAt + 1, last_success_ms: savedHookAt + 1,
         last_error_ms: 0, last_skip_ms: 0 };
       window.dispatchEvent(new Event("focus"));
-      await until(() => button.style.color === "rgb(230, 188, 106)" &&
-        healthRow.querySelector("strong").textContent === "Verify updated Decision hook",
-        "a pre-upgrade receipt waits for version verification instead of reporting a broken installation");
-      check(healthReason.textContent.includes("Saved activity is from an earlier hook version"),
-        "historical version evidence is labeled accurately");
+      await until(() => button.style.color === "rgb(135, 205, 164)" && healthRow.hidden,
+        "a pre-upgrade receipt does not warn about the installed hook");
+      check(healthReason.textContent === "", "historical version evidence needs no user action");
       hookHealth = { ...hookHealth, hook_version: "0.8.1", last_seen_ms: Date.now() + 4,
         last_skip_ms: Date.now() + 4, last_skip: "small" };
       await until(() => button.style.color === "rgb(135, 205, 164)", "matching hook restores health");
@@ -502,7 +500,7 @@
       health = { ok: false, reason: "DECISION_HTTP_401" };
       await until(() => button.style.color === "rgb(233, 148, 144)", "failure can be shown again");
       location.hash = "#reopened-thread";
-      await until(() => freshView && tooltip.textContent.includes("0 checked") && tooltip.querySelectorAll("li").length === 0,
+      await until(() => freshView && !tooltip.querySelector("#codex-decision-stats").textContent && tooltip.querySelectorAll("li").length === 0,
         "new or reopened thread has no old outcomes");
       button.click();
       await pause(50);
@@ -515,12 +513,12 @@
       health = { ok: true, model: "jev-1.13.0" };
       await until(() => button.style.color === "rgb(135, 205, 164)" && document.getElementById("codex-decision-health-row").hidden, "enabled switch reports healthy API");
       check(button.getAttribute("aria-label").includes("Decision API connected") &&
-        tooltip.querySelector("#codex-decision-empty").textContent.includes("latest output skipped: small") &&
-        tooltip.querySelector("#codex-decision-empty").style.display !== "none",
+        tooltip.querySelector("#codex-decision-hook-activity").textContent.includes("Latest output skipped: small") &&
+        tooltip.querySelector("#codex-decision-history-heading").style.display === "none",
         "verified hook with no decision explains normal skips");
       hookHealth = { version: 1, hook_version: "0.8.1", last_seen_ms: Date.now(),
         last_skip_ms: Date.now(), last_skip: "unsupported_route", skipped: 4 };
-      await until(() => tooltip.querySelector("#codex-decision-empty").textContent.includes("Hook ran; latest output skipped: unsupported route"),
+      await until(() => tooltip.querySelector("#codex-decision-hook-activity").textContent.includes("Latest output skipped: unsupported route"),
         "actual skip reason distinguishes hook dispatch from missing decisions");
       button.click();
       await pause(50);
@@ -541,7 +539,7 @@
         "missing host reply times out visibly");
       Date.now = actualNow;
       check(button.style.color === "rgb(233, 148, 144)" && !option.disabled &&
-        tooltip.textContent.includes("Reload VS Code") &&
+        tooltip.textContent.includes("Reconnecting") &&
         getComputedStyle(retry).display !== "none",
         "bridge timeout explains recovery and releases pending selection");
       window.__jevHarnessDropReplies = false;
@@ -563,9 +561,9 @@
       outputEnabled = true;
       window.dispatchEvent(new Event("focus"));
       await until(() => option.getAttribute("aria-checked") === "true", "enable filtering during API check");
-      check(tooltip.innerText.includes("Checking Decision API") && tooltip.innerText.includes("0 checked") &&
-        tooltip.innerText.includes("Hook ran; latest output skipped: unsupported route"),
-        "pending API check keeps enabled activity and empty-session details visible");
+      check(tooltip.innerText.includes("Checking Decision API") && !tooltip.innerText.includes("0 checked") &&
+        tooltip.innerText.includes("Latest output skipped: unsupported route"),
+        "pending API check keeps the last actual hook outcome visible");
       outputEnabled = false;
       health = { ok: false, reason: "DECISION_TIMEOUT" };
       window.dispatchEvent(new Event("focus"));
@@ -583,16 +581,22 @@
       hookHealth = null;
       outputEnabled = true;
       Date.now = () => previousNow() + 61_000;
+      button.focus();
       window.dispatchEvent(new Event("focus"));
-      await until(() => healthRow.querySelector("strong").textContent === "No Decision hook activity",
-        "API connectivity without a hook receipt explains the missing activity");
-      check(tooltip.innerText.includes("check /hooks and reload VS Code") &&
-        button.style.color === "rgb(230, 188, 106)", "missing hook activity is amber and explains recovery");
+      await until(() => button.getAttribute("aria-checked") === "true" && tooltip.innerText.trim() === "Decision API connected",
+        "an idle thread stays quiet after a minute without a tool result");
+      check(healthRow.hidden && button.style.color === "rgb(135, 205, 164)" &&
+        !button.getAttribute("aria-label").includes("API attempts"), "idle activity has no warnings or empty metrics");
+      window.__jevHarnessIntegrationFault = "Review Codex Decision in /hooks.";
+      window.dispatchEvent(new Event("focus"));
+      await until(() => !healthRow.hidden && healthReason.textContent === window.__jevHarnessIntegrationFault &&
+        button.style.color === "rgb(233, 148, 144)", "verified hook faults give one actionable reason");
+      window.__jevHarnessIntegrationFault = null;
       hookHealth = previousHook;
       outputEnabled = false;
       Date.now = previousNow;
       window.dispatchEvent(new Event("focus"));
-      await until(() => healthRow.hidden, "a hook receipt clears the missing activity message");
+      await until(() => healthRow.hidden, "recovery clears the verified fault");
       button.blur();
       check(getComputedStyle(tooltip).display === "none", "tooltip closes when focus leaves Decision");
       check(!document.getElementById("codex-decision-menu"), "no selection popup remains");
@@ -1025,7 +1029,7 @@
       window.__jevHarnessHookActivity = { kind: "error", message: "Synthetic saved hook error. Full output was kept." };
       window.dispatchEvent(new Event("focus"));
       await until(() => button.style.color === "rgb(233, 148, 144)" &&
-        document.getElementById("codex-decision-hook-activity").textContent.includes("Synthetic saved hook error"),
+        healthReason.textContent.includes("Synthetic saved hook error"),
         "the composer uses the shared persisted hook activity summary");
       window.__jevHarnessHeldStatus = null;
       window.__jevHarnessHoldNextStatus = true;
@@ -1037,7 +1041,7 @@
       window.dispatchEvent(new Event("codex-decision-route"));
       await until(() => document.getElementById("codex-decision-button").disabled &&
         button.style.color === "rgb(154, 154, 154)", "home view keeps the toggle gray without a thread");
-      check(!document.getElementById("codex-decision-hook-activity").textContent.includes("Synthetic saved hook error"),
+      check(!healthReason.textContent.includes("Synthetic saved hook error"),
         "leaving a failed thread clears its shared hook state before the new reply");
       check(root.dataset.noSession === "true" &&
         button.title === "Open a local Codex thread to turn Decision on or off.",

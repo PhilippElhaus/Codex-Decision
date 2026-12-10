@@ -18,7 +18,7 @@ test("automatic repair and assistance honor the same environment and editor data
       installed.push(options.dataDirectory()); return { status: "ready" };
     } },
     "../../../vscode-control/integration": { activateIntegration: (_vscode, _context, options) => { integration = options; } },
-    "../../../vscode-control/assistance": { activateAssistance: (_vscode, _context, options) => { assistance = options; } },
+    "../../../vscode-control/assistance": { activateAssistance: (_vscode, _context, options) => { assistance = options; return {}; } },
   };
   const previous = [];
   const context = { subscriptions: [], extensionUri: {} };

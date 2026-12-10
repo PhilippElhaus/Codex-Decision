@@ -22,7 +22,7 @@ Click **decision** in the composer. Each thread remembers its choice. Eligible o
 
 <img src="../images/decision-toggle.png" width="620" alt="Decision on/off button on the Codex composer toolbar">
 
-The enabled indicator reflects API and hook health: green when healthy, red for a failure, and amber while checking or waiting for hook verification. Its tooltip and the Decision panel share the active thread's request counts, skipped-output counts, and latest hook outcome. A newer normal skip clears an older error. Codex dropdown menus cover the indicator.
+When Decision is enabled and connected, its indicator is green. An idle thread shows only the connection status. The tooltip adds counts and recent actions as work occurs. Amber means the API check is in progress. Red indicates a confirmed problem and the tooltip gives its reason.
 
 <img src="../images/decision-activity.png" width="900" alt="Current composer tooltip showing two API requests, fourteen skipped outputs, and a normal short-output skip">
 
@@ -34,17 +34,16 @@ Open **Codex settings → Decision** to choose **Monitor** (keep full output) or
 
 ## 4. Inspect a result
 
-Open the **Decision** panel beside **Terminal** and **Output**. Blue rows mark proposed omissions; gold rows mark kept lines. Bars show relevance. Hover for excerpts and reasons. The latest hook status stays visible alongside the last line evaluation, so a later skip does not make an older evaluation appear current.
+Open the **Decision** panel beside **Terminal** and **Output**. Blue rows mark proposed omissions; gold rows mark kept lines. Bars show relevance. Hover for excerpts and reasons.
 
-<img src="../images/decision-panel.png" width="1000" alt="Decision panel showing 47 of 50 lines removed and persistent thread activity counts">
+<img src="../images/decision-panel.png" width="1000" alt="Decision panel showing 47 of 50 lines removed and the thread’s API call count">
 
-Select **Latest** for the current result or **Totals** for the selected thread’s saved request attempts, validated responses, evaluations, removals, and skip reasons. Switching threads restores their own counters. Incomplete older history shows a lower bound (`≥`) or an unknown count (`—`).
+Select **Latest** to see the last line evaluation. The upper-right corner of both tabs shows how many Decision API calls the selected thread made for filtering and advisory features.
 
-Use **Show skipped output** to capture future skips. You can change it before you open a thread. This sets the default for new threads; each thread keeps its own choice. Expand an entry to see the tool input and full response. Hover over the info button for storage details. Each new raw result stays visible for at least three seconds. Later results wait in a queue. When work ends, the panel shows a long remaining queue together. Click or focus an entry to pause live updates while you inspect it. Select **Resume live** to continue. Capture and its queue stay local, with a limit of 20 calls and 4 MiB. Older queued captures can expire while inspection is paused. Turn the switch off to stop capture.
+When a supported test run fails, select **Triage failure** in **Latest**. Test Explorer shows the likely cause, review priority, and original failure text. [Failure triage details](failure-triage.md)
 
-<img src="../images/decision-skipped-raw.png" width="1000" alt="Decision panel showing the raw skipped outputs checkbox and a captured tool call with input and original response">
+Select **Totals** to see how many outputs Decision evaluated, how many it shortened, and how many lines it removed from prepared replacements. Previews count as evaluations. Switching threads restores that thread’s totals. Incomplete history shows a lower bound (`≥`) or an unknown value (`—`).
 
-<img src="../images/decision-totals.png" width="1000" alt="Decision Totals view with saved session counts and reasons outputs stayed complete">
-
+<img src="../images/decision-totals.png" width="1000" alt="Totals for one thread showing two API calls, two outputs evaluated, one shortened, and 47 lines removed">
 
 Screenshots use synthetic, key-free data. Panel removals describe prepared hook output. See [measurement](../operations/measurement.md) for delivery limits.

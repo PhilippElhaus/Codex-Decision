@@ -97,7 +97,6 @@ async function actualPanel(dataDirectory, checks) {
     "native panel reader accepts the fixture snapshot before rendering");
   const activity = await panelState.readPanelActivity(selected);
   assert.equal(activity.calls, 9);
-  assert.equal(activity.skipped, 341);
   await vscode.commands.executeCommand("codexDecision.showLatestDecision");
   await until(() => globalThis.__decisionIntegratedPanel?.view && !globalThis.__decisionIntegratedPanel.awaitingReady, "panel readiness");
   const provider = globalThis.__decisionIntegratedPanel;
@@ -120,7 +119,7 @@ async function actualPanel(dataDirectory, checks) {
     assert.equal(rendered.rows, 2);
     assert.equal(rendered.layout, "grid", "packaged CSS loads under the real CSP");
     assert.equal(rendered.title, "0 / 2 removed");
-    assert.match(rendered.activity, /9 API requests.*341 skipped outputs/);
+    assert.equal(rendered.activity, "9 API calls");
     checks.push("fresh local session defaults and saved counters reach the actual native panel renderer");
     const generation = provider.generation;
     rendered = null;
@@ -128,7 +127,7 @@ async function actualPanel(dataDirectory, checks) {
     await until(() => provider.generation > generation && !provider.awaitingReady, "panel reload");
     await until(() => rendered?.id === id, "restored native panel decision");
     assert.equal(rendered.rows, 2);
-    assert.match(rendered.activity, /9 API requests.*341 skipped outputs/);
+    assert.equal(rendered.activity, "9 API calls");
     checks.push("actual webview reload restores the packaged panel and durable session counts");
   } finally {
     subscription.dispose();

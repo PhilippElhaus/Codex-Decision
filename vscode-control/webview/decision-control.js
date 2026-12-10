@@ -75,7 +75,7 @@
       pulseSeen = 0;
       pulseUntil = 0;
       clearTimeout(pulseTimer);
-      state = { ...state, enabled: false, needsKey: false, health: null, hookHealth: null, hookActivity: null, panelFault: null,
+      state = { ...state, enabled: false, needsKey: false, health: null, hookHealth: null, hookActivity: null, integrationFault: null, panelFault: null,
         sessionPending: !sessionId(), configurationError: null, classificationPulse: 0,
         recent: "No decision recorded yet", history: [], stats: {} };
       render();
@@ -112,7 +112,7 @@
       }
     }
     if (timedOut) {
-      bridgeFault = "Decision controls did not respond. Reload VS Code and retry.";
+      bridgeFault = "Connection to VS Code timed out. Reconnecting…";
       render();
     }
   }
@@ -265,6 +265,7 @@
       #codex-decision-tip { position: absolute; bottom: calc(100% + 9px); right: 0; box-shadow: 0 12px 30px #0009; }
       #codex-decision-tip { display: none; width: min(420px, calc(100vw - 24px)); padding: 11px 13px; border: 1px solid #454545; border-radius: 11px; background: #292929; color: #dedede; pointer-events: auto; font-size: 12px; line-height: 1.45; white-space: normal; }
       #codex-decision-tip[data-needs-key="true"] { width: min(252px, calc(100vw - 24px)); padding: 9px 11px; }
+      #codex-decision-tip[data-idle="true"] { width: min(164px, calc(100vw - 24px)); padding: 7px 10px; }
       #codex-decision-tip[data-needs-key="true"] #codex-decision-session-heading, #codex-decision-tip[data-needs-key="true"] #codex-decision-requests, #codex-decision-tip[data-needs-key="true"] #codex-decision-stats, #codex-decision-tip[data-needs-key="true"] #codex-decision-tokens, #codex-decision-tip[data-needs-key="true"] #codex-decision-hook-activity, #codex-decision-tip[data-needs-key="true"] #codex-decision-history-heading, #codex-decision-tip[data-needs-key="true"] #codex-decision-history, #codex-decision-tip[data-needs-key="true"] #codex-decision-empty { display: none !important; }
       #codex-decision-tip::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 10px; }
       #codex-decision:hover #codex-decision-tip, #codex-decision:focus-within #codex-decision-tip { display: block; }
@@ -435,19 +436,15 @@
     const hook = state.hookHealth;
     // Hook activity belongs to the thread and survives a restored webview.
     const seen = Number(hook?.last_seen_ms) > 0;
-    const differentVersion = seen && hook.hook_version !== state.expectedHookVersion;
-    const hookNeedsVerification = differentVersion && Number(hook.last_seen_ms) < Number(state.viewStartedAt || 0);
-    const versionMismatch = differentVersion && !hookNeedsVerification;
+    const differentVersion = seen && hook.hook_version && state.expectedHookVersion && hook.hook_version !== state.expectedHookVersion;
+    const historicalVersion = differentVersion && Number(hook.last_seen_ms) < Number(state.viewStartedAt || 0);
+    const versionMismatch = differentVersion && !historicalVersion;
     const latestOutcome = Math.max(Number(hook?.last_skip_ms || 0), Number(hook?.last_success_ms || 0));
-    const hookFailed = hook?.fault || state.hookActivity?.kind === "error" ||
-      (seen && Number(hook.last_error_ms || 0) > 0 && Number(hook.last_error_ms) >= latestOutcome);
-    const choiceKeptFull = seen && hook?.last_skip === "choice_kept_full_output" &&
-      !hookFailed && Number(hook.last_skip_ms || 0) >= Number(hook.last_success_ms || 0);
-    const hookWaiting = state.enabled && !noSession && !seen &&
-      Date.now() - Number(state.viewStartedAt || Date.now()) >= 60_000;
+    const hookFailed = hook?.fault || (!historicalVersion && (state.hookActivity?.kind === "error" ||
+      (seen && Number(hook.last_error_ms || 0) > 0 && Number(hook.last_error_ms) >= latestOutcome)));
     const failed = Boolean(bridgeFault) || state.health?.ok === false;
-    const unavailable = failed || Boolean(state.configurationError || state.panelFault || hookFailed || versionMismatch);
-    const visual = unavailable ? "failed" : hookWaiting || hookNeedsVerification || state.health?.ok !== true ? "pending" : "healthy";
+    const unavailable = failed || Boolean(state.configurationError || state.panelFault || state.integrationFault || hookFailed || versionMismatch);
+    const visual = unavailable ? "failed" : state.health?.ok !== true ? "pending" : "healthy";
     const classifying = Boolean(state.enabled && !noSession && !unavailable && Date.now() < pulseUntil);
     root.dataset.classifying = String(classifying);
     button.style.color = classifying ? colors.classifying :
@@ -458,27 +455,22 @@
       schedulePosition();
     }
     const providerLabel = (state.health?.provider || state.provider) === "custom" ? state.custom_provider?.name || "Custom provider" : state.health?.provider === "typesafe" ? "TypeSafe Jev" : "OpenAI Decisions";
-    const status = state.health?.fallback ? `${providerLabel} connected (fallback)` : bridgeFault ? "Decision control unavailable" : state.health?.ok === false ? "Decision API unavailable" :
+    const status = bridgeFault ? "Decision control unavailable" : state.health?.fallback ? `${providerLabel} connected (fallback)` : state.health?.ok === false ? "Decision API unavailable" :
       state.health?.ok === true ? "Decision API connected" : "Checking Decision API";
     const checking = !bridgeFault && state.health?.ok !== true && state.health?.ok !== false;
     root.querySelector("#codex-decision-tip").dataset.needsKey = String(needsSetup);
     const healthRow = root.querySelector("#codex-decision-health-row");
-    healthRow.hidden = !failed && !checking && !needsSetup && !state.configurationError && !state.panelFault &&
-      !hookFailed && !versionMismatch && !hookNeedsVerification && !choiceKeptFull && !hookWaiting && !state.health?.fallback;
+    healthRow.hidden = !unavailable && !checking && !needsSetup && !state.health?.fallback;
     healthRow.querySelector("strong").textContent = healthRow.hidden ? "" :
       bridgeFault ? status : state.configurationError ? "Decision configuration error" : state.panelFault ? "Decision view unavailable" :
-      versionMismatch ? "Decision hook version mismatch" : hookFailed ? "Decision hook failed" :
-      hookNeedsVerification && !failed && !checking && !needsSetup ? "Verify updated Decision hook" :
-      hookWaiting && !failed && !checking && !needsSetup ? "No Decision hook activity" :
+      state.integrationFault ? "Decision hook needs attention" : versionMismatch ? "Decision hook version mismatch" : hookFailed ? "Decision hook failed" :
       needsSetup ? "Decision API key required" : status;
     const reason = root.querySelector("#codex-decision-health-reason");
-    reason.textContent = state.health?.fallback && !unavailable ? `Using the saved fallback provider: ${healthReason(state.health.primaryReason)}.` : (unavailable || choiceKeptFull || hookWaiting || hookNeedsVerification) && !needsSetup ? `${bridgeFault || state.configurationError || state.panelFault ||
+    reason.textContent = state.health?.fallback && !unavailable ? `Using the saved fallback provider: ${healthReason(state.health.primaryReason)}.` : unavailable && !needsSetup ? `${bridgeFault || state.configurationError || state.panelFault || state.integrationFault ||
       (versionMismatch ? "Update the Decision plugin and control together" :
-        hookFailed ? (hook?.fault || hook?.last_error || "Tool output was left unchanged") :
-        hookNeedsVerification && !failed && !checking ? "Run a local command to verify the installed hook version. Saved activity is from an earlier hook version." :
-        choiceKeptFull ? "Choice kept the latest output complete" :
-          hookWaiting && !failed && !checking ? "Run a local command. If activity stays empty, check /hooks and reload VS Code." : healthReason(state.health?.reason))}` : "";
-    reason.style.display = (state.health?.fallback || unavailable || choiceKeptFull || hookWaiting || hookNeedsVerification) && !needsSetup ? "block" : "none";
+        hookFailed ? (hook?.fault || (state.hookActivity?.kind === "error" && (state.hookActivity.detail || state.hookActivity.message)) || hook?.last_error || "Tool output was left unchanged") :
+          healthReason(state.health?.reason))}` : "";
+    reason.style.display = reason.textContent ? "block" : "none";
     const apiStatus = root.querySelector("#codex-decision-api-state");
     apiStatus.textContent = status;
     apiStatus.style.display = healthRow.hidden || healthRow.querySelector("strong").textContent !== status ? "block" : "none";
@@ -494,19 +486,28 @@
       !["averageMs","elapsedMs","timed"].some(name=>partial.has(name)) ? formatDuration(stats.averageMs) : "—";
     const totals = `${recordedCount("completed")} checked · ${recordedCount("replaced")} replaced · ${average} avg request`;
     const requests = `${recordedCount("calls")} API requests · ${recordedCount("skipped")} skipped outputs`;
-    root.querySelector("#codex-decision-requests").textContent = state.enabled ? requests : "";
-    root.querySelector("#codex-decision-requests").title = "Recorded request attempts and skips for this thread, shared with the Decision panel. Attempts do not establish provider receipt.";
-    root.querySelector("#codex-decision-stats").textContent = state.enabled ? totals : "";
+    const history = Array.isArray(state.history) ? state.history.slice(0, 3) : [];
+    const showHistory = state.enabled && history.length > 0;
+    const showRequests = showHistory || state.enabled && (stats.calls > 0 || stats.skipped > 0);
+    const showTotals = showHistory || state.enabled && (stats.completed > 0 || stats.replaced > 0);
+    const showTokens = showHistory || state.enabled && (stats.estimatedTokensSaved > 0 || stats.replaced > 0);
+    function sessionDetail(id, value, visible) {
+      const field = root.querySelector(id);
+      field.textContent = visible ? value : "";
+      field.style.display = visible ? "block" : "none";
+    }
+    sessionDetail("#codex-decision-requests", requests, showRequests);
+    root.querySelector("#codex-decision-requests").title = "Recorded request attempts and skipped outputs for this thread.";
+    sessionDetail("#codex-decision-stats", totals, showTotals);
     const tokens = stats.estimatedTokensSaved === null ? "Hook payload estimate: —" :
       `Hook payload estimate: ~${(Number(stats.estimatedTokensSaved) || 0).toLocaleString("en-US")} tokens${partial.has("estimatedTokensSaved") ? " (partial history)" : ""}`;
     const delivery = Number(stats.replaced) > 0 || Number(stats.estimatedTokensSaved) > 0
       ? " Delivery to Codex is unverified." : "";
-    root.querySelector("#codex-decision-tokens").textContent = state.enabled ? `${tokens}.${delivery}` : "";
-    root.querySelector("#codex-decision-session-heading").style.display = state.enabled ? "block" : "none";
-    root.querySelector("#codex-decision-history-heading").style.display = state.enabled ? "block" : "none";
-    const history = Array.isArray(state.history) ? state.history.slice(0, 3) : [];
+    sessionDetail("#codex-decision-tokens", `${tokens}.${delivery}`, showTokens);
+    root.querySelector("#codex-decision-session-heading").style.display = showRequests || showTotals || showTokens ? "block" : "none";
+    root.querySelector("#codex-decision-history-heading").style.display = showHistory ? "block" : "none";
     const list = root.querySelector("#codex-decision-history");
-    list.style.display = state.enabled ? "block" : "none";
+    list.style.display = showHistory ? "block" : "none";
     list.replaceChildren(...history.map((line) => {
       const item = document.createElement("li");
       const match = String(line).match(/^(.*) · (-\d+%)$/);
@@ -521,24 +522,24 @@
       return item;
     }));
     const empty = root.querySelector("#codex-decision-empty");
-    empty.style.display = !state.enabled || !history.length ? "block" : "none";
-    empty.textContent = state.enabled
-      ? seen && !hookFailed && hook?.last_skip &&
-        Number(hook.last_skip_ms || 0) >= Number(hook.last_success_ms || 0)
-        ? `Hook ran; latest output skipped: ${hook.last_skip.replaceAll("_", " ")}.`
-        : "No hook decision in this session. Short or protected results may be skipped."
-      : "Decision is off for this session. Click to turn it on.";
+    empty.style.display = state.enabled ? "none" : "block";
+    empty.textContent = state.enabled ? "" : "Decision is off for this session. Click to turn it on.";
     const hookActivity = root.querySelector("#codex-decision-hook-activity");
-    hookActivity.textContent = state.hookActivity?.message ||
-      (hookFailed ? `Hook error: ${hook?.fault || hook?.last_error || "Tool output could not be evaluated"}. Full output was kept.` :
-        seen && hook?.last_skip && Number(hook.last_skip_ms || 0) >= Number(hook.last_success_ms || 0)
-          ? `Hook ran; latest output skipped: ${hook.last_skip.replaceAll("_", " ")}.` :
-          seen ? "Waiting for the next line decision." : "Waiting for tool output.");
-    hookActivity.title = state.hookActivity?.detail || "";
-    hookActivity.style.display = state.enabled ? "block" : "none";
-    const activity = state.enabled
-      ? `This session: ${recordedCount("calls")} API attempts, ${recordedCount("skipped")} skipped outputs. ${totals}. ${tokens}.${delivery} ${hookActivity.textContent} ${history.join(". ") || state.recent}.`
-      : empty.textContent;
+    const latestSkip = seen && hook.last_skip && Number(hook.last_skip_ms || 0) >= Number(hook.last_success_ms || 0);
+    const skipMessage = state.hookActivity?.kind === "skip" ? state.hookActivity.message :
+      latestSkip ? `Latest output skipped: ${hook.last_skip.replaceAll("_", " ")}.` : "";
+    hookActivity.textContent = state.enabled && !hookFailed && !historicalVersion ? skipMessage : "";
+    hookActivity.style.display = hookActivity.textContent ? "block" : "none";
+    const tip = root.querySelector("#codex-decision-tip");
+    const idle = String(state.enabled && !needsSetup && healthRow.hidden && !showRequests && !showTotals && !showTokens &&
+      !showHistory && !hookActivity.textContent);
+    if (tip.dataset.idle !== idle) {
+      tip.dataset.idle = idle;
+      schedulePosition();
+    }
+    const activity = [showRequests && `${recordedCount("calls")} API attempts, ${recordedCount("skipped")} skipped outputs`,
+      showTotals && totals, showTokens && tokens + "." + delivery,
+      hookActivity.textContent, showHistory && history.join(". "), empty.textContent].filter(Boolean).join(". ");
     button.setAttribute("aria-label", noSession ? `${status}. Open a local Codex thread to turn Decision on or off` :
       `${status}${unavailable ? `: ${reason.textContent}` : ""}. ${activity} ${saving ? "Saving." : state.enabled ? "Turn Decision off." : "Turn Decision on."}`);
   }
@@ -730,7 +731,8 @@
     item.style.right = `${Math.round(window.innerWidth - buttonLeft - width)}px`;
     const rowTop = anchor.rect.top + anchor.rect.height / 2 - button.getBoundingClientRect().height / 2;
     item.style.top = `${Math.round(rowTop)}px`;
-    alignPopup(item.querySelector("#codex-decision-tip"), state.needsKey ? 252 : 420, buttonLeft, buttonLeft + width);
+    const tip = item.querySelector("#codex-decision-tip");
+    alignPopup(tip, state.needsKey ? 252 : tip.dataset.idle === "true" ? 164 : 420, buttonLeft, buttonLeft + width);
     item.style.visibility = "";
   }
 
@@ -785,7 +787,7 @@
         lastAppliedReply = event.data.id;
         bridgeWaitingSince = null;
         bridgeFault = event.data.status.health?.reason === "BRIDGE_UNAVAILABLE"
-          ? "Decision controls are unavailable. Reload VS Code and retry." : null;
+          ? "Reconnecting to VS Code…" : null;
         state = event.data.status;
         const pulse = state.classificationPulse;
         if (Number.isSafeInteger(pulse) && pulse >= 0 && pulse !== pulseSeen) {

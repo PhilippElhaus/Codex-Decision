@@ -10,7 +10,6 @@ const { activateUpdates } = require("./updates");
 const { activateAssistance } = require("./assistance");
 const EXPECTED_HOOK_VERSION = require("./package.json").codexDecisionHookVersion;
 const { LatestDecisionProvider, VIEW_ID } = require("./panel");
-const { readSessionWorkComplete } = require("./session-work");
 const { provider } = require("./providers");
 const {
   checkHealth, decisionSummary, defaultDataDirectory, estimateTokensSaved,
@@ -482,20 +481,14 @@ function activate(context) {
     entry.lastSeen = Date.now();
     return entry.controller;
   };
+  // Retry a failed bootstrap after configuration repair.
+  const ready = () => ensureIntegratedInstall(vscode, context, { dataDirectory: configuredDirectory });
+  const activeSessionDirectory = () => active?.state.sessionId ? active.activeDirectory() : null;
+  const assistance = activateAssistance(vscode, context, { dataDirectory, ready,
+    sessionDirectory: activeSessionDirectory, sessionId: () => active?.state.sessionId || null });
   const decisionPanel = new LatestDecisionProvider(context.extensionUri,
-    () => active?.state.sessionId ? active.activeDirectory() : null, () => Date.now(),
-    (fault) => { if (active) active.state.panelFault = fault; }, {
-      rootDataDirectory: dataDirectory,
-      workComplete: async () => {
-        const controller = active;
-        const sessionId = controller?.state.sessionId;
-        if (!sessionId) return false;
-        const directory = dataDirectory();
-        const complete = await readSessionWorkComplete(sessionId, { dataDirectory: directory });
-        return active === controller && controller.state.sessionId === sessionId &&
-          dataDirectory() === directory && complete;
-      },
-    });
+    activeSessionDirectory, () => Date.now(), (fault) => { if (active) active.state.panelFault = fault; },
+    assistance.triageCapturedFailure);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(VIEW_ID, decisionPanel));
   context.subscriptions.push(decisionPanel);
   context.subscriptions.push(vscode.commands.registerCommand("codexDecision.showLatestDecision", () =>
@@ -542,7 +535,7 @@ function activate(context) {
         }
       }));
     }
-    return reply;
+    return { ...reply, integrationFault: integration?.integrationFault ?? null };
   }));
   context.subscriptions.push(vscode.commands.registerCommand("codexDecision.checkConnection", async () => {
     await (active || createController(dataDirectory)).probe();
@@ -575,15 +568,9 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => {
     clearInterval(eventTimer); clearInterval(configTimer); clearInterval(healthTimer); clearInterval(retryTimer);
   } });
-  // Keep the panel available during installation and retry a failed bootstrap
-  // after configuration repair instead of caching a rejected startup promise.
-  const ready = () => ensureIntegratedInstall(vscode, context, { dataDirectory: configuredDirectory });
   const updates = activateUpdates(vscode, context);
-  activateIntegration(vscode, context, { dataDirectory: configuredDirectory, ready,
+  const integration = activateIntegration(vscode, context, { dataDirectory: configuredDirectory, ready,
     checkCompatibleRelease: (hostVersion) => updates?.check({ hostVersion }) });
-  activateAssistance(vscode, context, { dataDirectory, ready,
-    sessionDirectory: () => active?.state.sessionId ? active.activeDirectory() : null,
-    sessionId: () => active?.state.sessionId || null });
 }
 
 function deactivate() {}

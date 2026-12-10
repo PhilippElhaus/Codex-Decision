@@ -244,6 +244,7 @@ test("a verified UI patch reports modified hook trust and preserves panel repair
     assert.equal(repaired.status, "hook-review");
     assert.equal(repaired.patchStatus, "ready");
     assert.equal(repaired.hookTrust, "modified");
+    assert.match(extension.integration.integrationFault, /modified.*\/hooks/);
     assert.deepEqual(extension.executed, ["codexDecision.showLatestDecision"]);
     assert.match(extension.notifications[0][0], /Reload VS Code.*modified.*\/hooks/);
     assert.deepEqual(extension.notifications[0].slice(1), ["Reload Window"]);
@@ -256,11 +257,61 @@ test("a verified UI patch reports modified hook trust and preserves panel repair
     assert.deepEqual(setup.actions(), ["status", "apply", "status", "status", "status"]);
     trust = "trusted";
     assert.equal((await extension.commands.get("codexDecision.checkIntegration")()).status, "ready");
+    assert.equal(extension.integration.integrationFault, null);
     assert.match(extension.notifications.at(-1)[0], /UI patch is verified.*PostToolUse is trusted and enabled/);
     trust = "unavailable";
-    assert.equal((await extension.commands.get("codexDecision.checkIntegration")()).status, "hook-review");
+    assert.equal((await extension.commands.get("codexDecision.checkIntegration")()).status, "trust-unverified");
     assert.match(extension.notifications.at(-1)[0], /could not verify PostToolUse/);
   } finally { extension.dispose(); }
+});
+
+test("inconclusive hook checks and temporary MCP failures recover silently", async () => {
+  for (const temporary of ["unknown", "unavailable", "mcp"]) {
+    let checks = 0;
+    let bindings = 0;
+    const setup = fixture(["ready", "ready"]);
+    const extension = extensionFixture(setup, { pluginRoot: "/installed", decisionctl: "/ctl", codex: "/codex" }, undefined, {
+      retryDelaysMs: [5],
+      checkTrust: async () => ++checks === 1 && temporary !== "mcp" ? temporary : "trusted",
+      syncMcp: async () => { if (++bindings === 1 && temporary === "mcp") throw new Error("temporarily busy"); },
+    });
+    try {
+      assert.equal((await extension.integration.inspect(true, false)).status, "retrying");
+      await waitFor(() => checks === 2);
+      assert.equal(bindings, 2);
+      assert.equal(extension.integration.integrationFault, null);
+      assert.deepEqual(extension.notifications, []);
+    } finally { extension.dispose(); }
+  }
+});
+
+test("confirmed hook problems clear after approval or switching workspace", async () => {
+  for (const changeWorkspace of [false, true]) {
+    let checks = 0;
+    let foldersChanged;
+    const setup = fixture(["ready"]);
+    const extension = extensionFixture(setup, { status: "ready" }, undefined, {
+      trustRecheckMs: 20,
+      checkTrust: async () => ++checks === 1 ? "disabled" : "trusted",
+      configureVscode(vscode) {
+        vscode.workspace.workspaceFolders = [{ uri: { fsPath: "/first" } }];
+        vscode.workspace.onDidChangeWorkspaceFolders = handler => { foldersChanged = handler; return { dispose() {} }; };
+      },
+    });
+    try {
+      assert.equal((await extension.integration.inspect(true, false)).status, "hook-review");
+      assert.match(extension.integration.integrationFault, /disabled.*\/hooks/);
+      if (changeWorkspace) {
+        extension.vscode.workspace.workspaceFolders = [{ uri: { fsPath: "/second" } }];
+        foldersChanged();
+      } else {
+        await waitFor(() => checks === 2);
+      }
+      assert.equal(extension.integration.integrationFault, null);
+      assert.deepEqual(extension.notifications, []);
+      assert.deepEqual(setup.actions(), ["status"]);
+    } finally { extension.dispose(); }
+  }
 });
 
 test("activation waits for bundled plugin installation and restores the panel through a public command", async () => {
@@ -654,7 +705,7 @@ test("MCP reconciliation uses the verified install and reports failures alongsid
       syncs += 1;
       if (fail) throw new Error("private diagnostic");
       return "updated";
-    } });
+    }, retryDelaysMs: [] });
     try {
       const result = await extension.integration.inspect(true, false);
       assert.equal(syncs, 1);

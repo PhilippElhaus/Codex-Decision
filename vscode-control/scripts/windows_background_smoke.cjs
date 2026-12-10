@@ -18,10 +18,10 @@ async function fingerprint(filenames) {
   }));
 }
 
-async function hook(installation, command, shell, session) {
+async function hook(installation, command, shell, session, toolResult = {}) {
   const event = JSON.stringify({ hook_event_name: "PostToolUse", session_id: session,
     tool_name: "exec_command", tool_use_id: "background-fixture", tool_input: { cmd: "printf routine" },
-    tool_response: "Synthetic routine output" });
+    tool_response: "Synthetic routine output", ...toolResult });
   return new Promise((resolve, reject) => {
     const child = execFile(shell, ["-NoProfile", "-NonInteractive", "-Command", command], {
       env: { ...process.env, PLUGIN_ROOT: installation.pluginRoot, PLUGIN_DATA: installation.dataDirectory },
@@ -130,8 +130,22 @@ async function main() {
       totals: { seen: 2, judged: 2, kept: 1, omitted: 1, protected: 0, unjudged: 0, requests: 2 } }));
     const panel = require(path.join(control, "panel-state.js"));
     assert.equal((await panel.readLatestPanelDecision(selected)).rows.length, 2);
-    assert.equal((await panel.readPanelActivity(selected)).skipped, 1);
+    assert.equal((await panel.readPanelActivity(selected)).calls, 0);
     result.checks.push("packaged panel readers load native snapshots and hook activity without a desktop window");
+
+    const testInput = { cmd: "node --test example.test.js" };
+    const runTest = (exit_code, output) => hook(first, command, shells[0], session, {
+      cwd: taskRoot, tool_input: testInput, tool_response: { exit_code, output },
+    });
+    await runTest(1, "AssertionError: expected 2, received 1");
+    const offered = await panel.readPanelActivity(selected);
+    assert.equal(offered.triageFailure.name, testInput.cmd);
+    assert.match(offered.triageFailure.id, /^[a-f0-9]{64}$/);
+    assert(!JSON.stringify(offered).includes("AssertionError"));
+    assert.equal(offered.calls, 0);
+    await runTest(0, "One test passed");
+    assert(!((await panel.readPanelActivity(selected)).triageFailure));
+    result.checks.push("a failed test offers triage without an API call and a passing rerun clears the offer");
 
     const assistance = require(path.join(control, "assistance-client.js"));
     const { syncMcpBinding } = require(path.join(control, "mcp-binding.js"));

@@ -40,7 +40,7 @@ def smoke(read_report):
     assert empty['activity'], empty
     for panel, label, states in (('totals', 'totals_panel', ('', '?restored')),
                                  ('protected', 'protected_panel', ('',)),
-                                 ('raw', 'raw_skips_panel', ('',))):
+                                 ('triage', 'triage_panel', ('',))):
         for width in (360, 1200):
             for state in states:
                 report = read_report(f'decision_panel_{panel}_harness.html', width=width, query=state,

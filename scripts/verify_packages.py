@@ -20,7 +20,7 @@ CONTROL_FILES = (
     "config-contract.json", "core.js", "activity-cache.js", "extension.js", "icon.png", "package.json",
     "integration.js", "integrated-install.js", "mcp-binding.js", "native-command.js", "updates.js",
     "patch-assets/host-bridge.jsfrag", "patch-assets/route-bridge.jsfrag",
-    "panel-state.js", "panel.js", "raw-skip-state.js", "session-work.js", "schema.js", "providers.js", "private-paths.js", "private-records.js", "publication-journal.js", "media/decision-panel.svg",
+    "panel-state.js", "panel.js", "schema.js", "providers.js", "private-paths.js", "private-records.js", "publication-journal.js", "media/decision-panel.svg",
     "webview/decision-control.js", "webview/decision-panel.css", "webview/decision-panel.js",
     "webview/decision-totals.js",
     "webview/decision-settings.js",

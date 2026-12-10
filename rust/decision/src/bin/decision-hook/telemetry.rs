@@ -261,6 +261,19 @@ pub(super) fn skip(data_dir: &Path, reason: &str) -> Result<(), String> {
     hook_health(data_dir, "skip", reason)
 }
 
+pub(super) fn skip_event(
+    data_dir: &Path,
+    reason: &str,
+    detail: Option<&str>,
+) -> Result<Value, String> {
+    usage::skipped(reason, detail);
+    report_health(match detail {
+        Some(detail) => skip_with_detail(data_dir, reason, detail),
+        None => skip(data_dir, reason),
+    });
+    Ok(json!({}))
+}
+
 pub(super) fn skip_with_detail(data_dir: &Path, reason: &str, detail: &str) -> Result<(), String> {
     if !matches!(
         detail,

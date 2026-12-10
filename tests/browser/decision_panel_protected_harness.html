@@ -60,9 +60,9 @@
       node.querySelector(".batch-bar-fill").getBoundingClientRect().width === 0 &&
       Number(getComputedStyle(node.querySelector(".batch-value")).opacity) === 0);
     window.dispatchEvent(new MessageEvent("message", {data:{type:"decision",decision:null,
-      activity:{message:"Synthetic idle state",calls:4,skipped:2}}}));
+      activity:{message:"Too short.",hookActivity:{kind:"skip",message:"Too short."},calls:4,skipped:2}}}));
     report.emptyResultClearsAllRows = document.querySelectorAll(".batch-row").length === 0 &&
-      document.querySelector(".empty-status").textContent === "Synthetic idle state";
+      document.querySelector(".empty-status").textContent === "No evaluated output yet.";
     send({...complete, id:"f".repeat(32)});
     report.resultAfterEmptyRestoresProtectedRows = document.querySelectorAll(".batch-row").length === 72 &&
       document.querySelectorAll(".batch-row.unscored").length === 3 &&

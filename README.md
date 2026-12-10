@@ -4,21 +4,21 @@
 
 Codex Decision selects repetitive lines for removal from supported local tool output. Local safeguards keep diagnostics, exact source, exhaustive results, and completion evidence. Every shortened result links to its complete original.
 
-**Codex Decision 0.18.1** — [Download the integrated VSIX](https://github.com/PhilippElhaus/Codex-Decision/releases/latest).
+**Codex Decision 0.19.0** — [Download the integrated VSIX](https://github.com/PhilippElhaus/Codex-Decision/releases/latest).
 
 ## Get started
 
 Install the VSIX in **Visual Studio Code** through **Extensions → … → Install from VSIX…**, or run:
 
 ```bash
-code --install-extension codex-decision-0.18.1.vsix --force
+code --install-extension codex-decision-0.19.0.vsix --force
 ```
 
 The package contains Windows and Linux x86_64 runtimes, session controls, settings, a panel, and a verified Codex UI patch. Native Windows needs no WSL or Python. Install the extension in the same workspace host as Codex, including Ubuntu for Remote WSL. Each runtime retains its own plugin data and credentials.
 
 Reload VS Code after integration repair. Review the **Codex Decision** hook definitions in `/hooks` when Codex requests trust. Select **OpenAI Decisions**, **TypeSafe Jev**, or a compatible **Custom provider** in **Connect Decision**. Test and save the connection. Credentials stay out of chat.
 
-Click **decision** in the composer to change the current thread's enabled state. Open **Codex settings → Decision** to choose Monitor or Filter, adjust relevance, and manage retention. Open the **Decision** panel for Latest, Totals, or optional local skipped-output capture.
+Click **decision** in the composer to change the current thread's enabled state. Open **Codex settings → Decision** to choose Monitor or Filter, adjust relevance, and manage retention. Open the **Decision** panel to see the latest line evaluation or totals for the selected thread.
 
 <img src="docs/images/decision-panel.png" width="1000" alt="Decision panel with synthetic line judgments and thread activity">
 

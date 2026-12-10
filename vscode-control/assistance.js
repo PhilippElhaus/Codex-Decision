@@ -5,6 +5,8 @@ const path = require("node:path");
 const client = require("./assistance-client");
 const { parseUniqueJson } = require("./private-records");
 const { readDeliveryReport } = require("./delivery-report");
+const { readConfig } = require("./core");
+const { readCapturedTestFailure } = require("./panel-state");
 
 function activateAssistance(vscode, context, { dataDirectory, sessionDirectory, sessionId,
   ready = null, resolveRuntime = client.runtime, send = client.request, register = client.registerMcp } = {}) {
@@ -24,10 +26,9 @@ function activateAssistance(vscode, context, { dataDirectory, sessionDirectory, 
     if (!disposed) await vscode.window.showTextDocument(document, { preview: true });
     return result;
   };
-  const invoke = async payload => {
-    const selectedSession = sessionId?.();
+  const invoke = async (payload, selectedSession = sessionId?.(), target = runtime()) => {
     const abort = new AbortController(); cancellations.add(abort);
-    try { return await send(await runtime(), { ...payload, ...(selectedSession ? { session_id: selectedSession } : {}) }, { signal: abort.signal }); }
+    try { return await send(await target, { ...payload, ...(selectedSession ? { session_id: selectedSession } : {}) }, { signal: abort.signal }); }
     finally { cancellations.delete(abort); }
   };
   const selected = () => {
@@ -56,24 +57,53 @@ function activateAssistance(vscode, context, { dataDirectory, sessionDirectory, 
     return show(await invoke({ ...payload, workflow: "rank_context" }));
   });
 
+  function publishFailure(failure, result, excerpt = false) {
+    if (!controller || disposed) return null;
+    const id = crypto.randomUUID(), label = failure.name.replace(/[\r\n\x00-\x1f]/g, " ").slice(0, 160);
+    const item = controller.createTestItem(id, label);
+    const confidence = result.cause.confidence;
+    item.description = `Advisory: ${confidence >= 0.5 ? result.cause.choice : "uncertain"}; priority ${result.priority.score.toFixed(2)}/2`;
+    controller.items.add(item); ids.push(id);
+    while (ids.length > 64) controller.items.delete(ids.shift());
+    // Publish the supplied failure, never a model-generated pass/fail result.
+    const run = controller.createTestRun(new vscode.TestRunRequest([item]),
+      excerpt ? "Imported failure excerpt" : "Imported failure evidence", false);
+    run.started(item);
+    run.failed(item, new vscode.TestMessage(failure.output)); run.end();
+    return item;
+  }
   command("triageFailure", async args => {
     const failure = args?.failure || args || { name: path.basename(vscode.window.activeTextEditor?.document.fileName || "Selected failure"), output: selected() };
     if (typeof failure.name !== "string" || typeof failure.output !== "string") throw new Error("Provide a failure name and its original output");
     const result = await invoke({ workflow: "triage_failure", failure });
-    if (controller && !disposed) {
-      const id = crypto.randomUUID(), label = failure.name.replace(/[\r\n\x00-\x1f]/g, " ").slice(0, 160);
-      const item = controller.createTestItem(id, label);
-      const confidence = result.cause.confidence;
-      item.description = `Advisory: ${confidence >= 0.5 ? result.cause.choice : "uncertain"}; priority ${result.priority.score.toFixed(2)}/2`;
-      controller.items.add(item); ids.push(id);
-      while (ids.length > 64) controller.items.delete(ids.shift());
-      // Publish the supplied failure, never a model-generated pass/fail result.
-      const run = controller.createTestRun(new vscode.TestRunRequest([item]), "Imported failure evidence", false);
-      run.started(item);
-      run.failed(item, new vscode.TestMessage(failure.output)); run.end();
-    }
+    publishFailure(failure, result);
     return show(result);
   });
+
+  async function triageCapturedFailure(directory, id, panelCurrent) {
+    const selectedSession = sessionId?.();
+    const current = () => !disposed && selectedSession && sessionId() === selectedSession &&
+      sessionDirectory?.() === directory && panelCurrent();
+    const readCurrent = async () => {
+      if (!current() || !(await readConfig(directory)).enabled) return null;
+      const capture = await readCapturedTestFailure(directory);
+      return current() && capture?.id === id ? capture : null;
+    };
+    if (!current()) return false;
+    const target = await runtime();
+    const capture = await readCurrent();
+    if (!capture) return false;
+    const failure = { name: capture.name, output: capture.output };
+    const result = await invoke({ workflow: "triage_failure", failure }, selectedSession, target);
+    if (!(await readCurrent())) return false;
+    const item = publishFailure(failure, result, capture.excerpt);
+    if (item) {
+      try { await vscode.commands.executeCommand("vscode.revealTestInExplorer", item); return true; }
+      catch { /* The review is available even when Test Explorer cannot open. */ }
+    }
+    if (current()) await show({ ...result, failure, excerpt: capture.excerpt });
+    return true;
+  }
 
   command("verifyCompletion", async args => {
     const payload = args || parseUniqueJson(selected());
@@ -120,7 +150,7 @@ function activateAssistance(vscode, context, { dataDirectory, sessionDirectory, 
     await register(await runtime());
     await vscode.window.showInformationMessage("Decision MCP registered in Codex configuration. Start a new Codex chat to load rank_context, triage_failure, and verify_completion.");
   });
-  return { controller };
+  return { controller, triageCapturedFailure };
 }
 
 module.exports = { activateAssistance };

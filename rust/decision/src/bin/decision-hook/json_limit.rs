@@ -1,5 +1,4 @@
-//! Stop oversized tool input without allocating its serialized representation.
-use serde_json::Value;
+//! Bound JSON-encoded tool inputs and failure evidence without allocating a copy.
 use std::io::{self, Write};
 
 struct Limit {
@@ -24,7 +23,10 @@ impl Write for Limit {
     }
 }
 
-pub(super) fn within(value: &Value, limit: usize) -> Result<bool, String> {
+pub(super) fn within<T: serde::Serialize + ?Sized>(
+    value: &T,
+    limit: usize,
+) -> Result<bool, String> {
     let mut writer = Limit {
         remaining: limit,
         exceeded: false,
@@ -39,7 +41,7 @@ pub(super) fn within(value: &Value, limit: usize) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
     #[test]
     fn serialized_input_limits_match_the_encoder_at_exact_boundaries() {
         for value in [

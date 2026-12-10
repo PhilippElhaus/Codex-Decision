@@ -14,7 +14,7 @@ function fixture(readDecision, postMessage = async () => true) {
   const originalRead = panelState.readLatestPanelDecision;
   const originalActivity = panelState.readPanelActivity;
   panelState.readLatestPanelDecision = readDecision;
-  panelState.readPanelActivity = async () => ({ calls: 3, skipped: 7, message: "Synthetic activity" });
+  panelState.readPanelActivity = async () => ({ calls: 3, message: "Synthetic activity" });
   Module._load = function (request, parent, isMain) {
     if (request === "vscode") return { Uri: { joinPath: (_root, ...parts) => parts.join("/") } };
     return originalLoad.call(this, request, parent, isMain);
@@ -47,9 +47,11 @@ test("panel switches sessions immediately while the previous decision is resting
   try {
     await f.provider.refresh();
     assert.equal(f.messages.at(-1).decision.id, "session-a");
+    const firstScope = f.messages.at(-1).scope;
     f.select("session-b");
     await f.provider.refresh();
     assert.equal(f.messages.at(-1).decision.id, "session-b");
+    assert.notEqual(f.messages.at(-1).scope, firstScope);
     f.select(null);
     await f.provider.refresh();
     assert.equal(f.messages.at(-1).decision, null);

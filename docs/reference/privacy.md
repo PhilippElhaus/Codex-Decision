@@ -6,6 +6,8 @@ Decision sends eligible tool output and task context to the selected provider wh
 
 The five lifecycle options start off. Requirements and patch review can send bounded user instructions, proposed changes, final claims, or observed results to the selected provider. Evidence handoffs can send bounded observations for ranking and publish selected references into the current conversation or child context. Interrupt recovery tracks operations locally and can send a bounded choice request on explicit resume. Each workflow uses the selected provider without fallback. See [configuration](configuration.md) before enabling it.
 
+For recognized failed terminal tests in an enabled thread, the hook scans the command and output for sensitive content and keeps one private record in the session's `logs/failed-test.json`. The output is capped at 24,000 UTF-8 bytes. The panel receives only the offer's metadata. A passing rerun of the same command in the same directory clears it. Choosing **Triage failure** sends the saved command and output to the configured provider for analysis.
+
 Explicit context-ranking and failure-triage commands send the supplied source blocks, query, or failure output to the selected provider. Claim-verification commands send the supplied claims and evidence. These commands do not read arbitrary referenced files or URLs. Automatic completion verification starts off. When enabled, it sends a bounded current-turn evidence snapshot and the latest completion message. Privacy guards run before these requests, but pattern guards cannot prove absence of secrets. See [completion verification](completion-verification.md).
 
 Unknown formats first send a bounded classification sample: the latest safe task cue, tool, bounded command, available exit code, line count, up to 21 distributed samples, and up to 12 diagnostic samples. Each sample is limited to 240 characters. Known independent-line formats skip classification.
@@ -30,7 +32,7 @@ Keys live in private `PLUGIN_DATA/.env`. Saved secrets do not return to the webv
 
 Receipts and batch evidence can contain tool text and task cues. Saved originals contain exact output. Keep the data directory private. Directory-chain checks reject linked roots and managed paths. Unix files and directories use private permissions. These checks do not replace OS access controls or eliminate every race with another process using the same account.
 
-**Show skipped output** is a separate local opt-in. Captures include original tool input and response, including content that a provider guard rejected. They are never sent to the provider by this inspector. Capture starts with future skips and retains at most 20 calls and 4 MiB. Oversized or unavailable payloads are marked explicitly. Disabling capture stops new records; existing records remain subject to retention.
+Older versions could save private copies of skipped tool inputs and responses when capture was enabled. Existing files can contain sensitive data. This version stops creating new captures.
 
 Managed logs obey per-session retention. Saved originals remain until manually removed. Content-free telemetry has a separate bounded log and can contain gaps. See [storage](../architecture/storage.md) and [telemetry](../operations/telemetry.md).
 

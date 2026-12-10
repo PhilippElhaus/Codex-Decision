@@ -372,3 +372,5 @@ fn stop_continues_a_contradicted_claim_once_and_never_counts_review_as_filtering
         serde_json::from_slice(&fs::read(scoped.join("logs/hook-health.json")).unwrap()).unwrap();
     assert_eq!(health["api_requests"], 0);
 }
+#[path = "assistance_process/failed_test.rs"]
+mod failed_test;

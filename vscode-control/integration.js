@@ -6,7 +6,7 @@ const os = require("node:os");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { wslLocation } = require("./private-paths");
-const { inspectHookTrust } = require("./integrated-install");
+const { inspectHookTrust, trustWorkspace } = require("./integrated-install");
 const { syncMcpBinding } = require("./mcp-binding");
 const runFile = promisify(execFile);
 const { version: CONTROL_VERSION, codexDecisionHookVersion: HOOK_VERSION } = require("./package.json");
@@ -236,7 +236,8 @@ const SAFE_FAILURES = [
 
 function activateIntegration(vscode, context, { dataDirectory, ready = Promise.resolve(), checkCompatibleRelease,
   platform = process.platform, localAppData = process.env.LOCALAPPDATA, run = runFile, io = fs,
-  checkTrust = inspectHookTrust, syncMcp = syncMcpBinding, retryDelaysMs = [2000, 5000, 15000] } = {}) {
+  checkTrust = inspectHookTrust, syncMcp = syncMcpBinding, retryDelaysMs = [2000, 5000, 15000],
+  trustRecheckMs = 60_000 } = {}) {
   if (!vscode.extensions?.getExtension || !context.extensionUri?.fsPath) return null;
   const output = vscode.window.createOutputChannel("Decision Integration");
   const report = (line) => { try { output.appendLine(line); } catch {} };
@@ -247,13 +248,44 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   let retryTimer = null;
   let retryCount = 0;
   let reportedFailure = null;
-  let awaitingWorkspace = false;
+  let workspace = trustWorkspace(vscode);
+  let scopeGeneration = 0;
+  let trustTimer;
+  let trustGeneration = 0;
+  let integrationFault = null;
   let panelRestored = false;
   let hostFilesChanged = false;
   let reloadOffered = false;
   const selectedHost = () => vscode.extensions.getExtension("openai.chatgpt");
   const configuration = () => vscode.workspace.getConfiguration("codexDecision");
   const automaticUi = () => configuration().get("autoRepairIntegration", true) !== false;
+  function retry() {
+    if (retryCount >= retryDelaysMs.length) return false;
+    const delay = retryDelaysMs[retryCount++];
+    report(`Decision will retry the temporary integration failure (${retryCount}/${retryDelaysMs.length}).`);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { if (!disposed) void inspect(true, false); }, delay);
+    return true;
+  }
+  async function verifyTrust(installation, rechecking = false) {
+    clearTimeout(trustTimer);
+    const generation = ++trustGeneration;
+    let status;
+    try { status = await checkTrust(vscode, installation); }
+    catch { status = "unavailable"; }
+    if (disposed || generation !== trustGeneration) return status;
+    const needsReview = ["modified", "untrusted", "disabled"].includes(status);
+    integrationFault = needsReview
+      ? `Decision PostToolUse is ${status}. Review it in /hooks.` : null;
+    if (needsReview) {
+      // Approval can change in Codex without a VS Code configuration event.
+      // Re-read trust only. No installation, provider request or permission change.
+      trustTimer = setTimeout(() => { void verifyTrust(installation, true); }, trustRecheckMs);
+    } else if (rechecking && ["unavailable", "unknown"].includes(status)) {
+      schedule();
+    }
+    return status;
+  }
   function notify(method, message, actions, selected) {
     try {
       const reply = vscode.window[method](message, ...actions);
@@ -280,6 +312,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
       retryCount = 0;
     }
     const inspectSelectedHost = async () => {
+      const scope = scopeGeneration;
       let hostVersion = null;
       let mcpBinding;
       const host = selectedHost();
@@ -302,7 +335,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
             if (mcpBinding === "updated") report("Decision MCP registration updated to the installed runtime.");
           } catch {
             mcpBinding = "failed";
-            report("Decision MCP binding could not be verified. Run Decision: Repair Integration to retry.");
+            report("Decision MCP binding could not be verified.");
           }
           if (disposed) return;
           if (hostChanged()) return { status: "host-changed" };
@@ -319,18 +352,20 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           localAppData, repair, platform, run, io,
         }) : { status: "disabled", version: hostVersion, changed: false };
         if (disposed || result.status === "unsupported-platform") return result;
-        const hookTrust = await checkTrust(vscode, installation);
+        if (scope !== scopeGeneration) return { status: "rescheduled" };
+        const hookTrust = await verifyTrust(installation);
         if (disposed) return;
+        if (scope !== scopeGeneration) return { status: "rescheduled" };
         if (hostChanged()) return { status: "host-changed" };
-        awaitingWorkspace = hookTrust === "no-workspace";
-        const needsReview = hookTrust !== "trusted" && !awaitingWorkspace;
+        const needsReview = Boolean(integrationFault);
+        const inconclusive = ["unavailable", "unknown"].includes(hookTrust);
         const trustNotice = hookTrust === "trusted" ? "Decision PostToolUse is trusted and enabled."
-          : awaitingWorkspace ? "Decision PostToolUse trust has not been checked because no workspace folder is selected."
-          : hookTrust === "unavailable" ? "Decision could not verify PostToolUse for this workspace. Open /hooks in this Codex window to check its status."
-          : `Decision PostToolUse is ${hookTrust}. Open /hooks in this Codex window to review, trust, and enable the hook, then start a new thread.`;
+          : hookTrust === "no-workspace" ? "Decision PostToolUse trust has not been checked because no workspace folder is selected."
+          : integrationFault || "Decision could not verify PostToolUse for this workspace.";
         report(`Codex ${result.version}: Decision UI patch ${result.status}${result.changed ? ` (${result.action})` : ""}. ${trustNotice}`);
-        clearTimeout(retryTimer);
-        retryCount = 0;
+        const mcpFault = mcpBinding === "failed";
+        const retrying = !manual && (inconclusive || mcpFault) && retry();
+        if (!inconclusive && !mcpFault) { clearTimeout(retryTimer); retryCount = 0; }
         let panelRecoveryFailed = false;
         if (repair && (manual || automaticUi())) {
           try {
@@ -351,21 +386,23 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           : peerReload ? "The Decision UI patch is verified. Reload VS Code to use the changed Codex files."
           : !checkUi ? "Automatic Decision UI repair is disabled."
           : result.status === "ready" ? "The Decision UI patch is verified." : "The Decision UI patch needs repair.";
-        const mcpFault = mcpBinding === "failed";
-        const mcpNotice = mcpFault ? " Decision MCP binding could not be verified. Run Decision: Repair Integration to retry." : "";
-        const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice + " " + trustNotice + mcpNotice;
-        if (manual || needsReload || ((needsReview || mcpFault) && reportedFailure !== message)) {
+        const mcpNotice = mcpFault && !retrying ? " Decision MCP binding could not be verified. Run Decision: Repair Integration to retry." : "";
+        const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice +
+          (manual || needsReview ? " " + trustNotice : "") + mcpNotice;
+        if (manual || needsReload || (mcpFault && !retrying && reportedFailure !== message)) {
           const actions = needsReload ? ["Reload Window"] : (checkUi && result.status !== "ready") || mcpFault ? ["Repair Integration"] : [];
           notify(needsReview || mcpFault ? "showWarningMessage" : "showInformationMessage", message, actions, (selected) => {
             if (selected === "Reload Window") return vscode.commands.executeCommand("workbench.action.reloadWindow");
             if (selected === "Repair Integration") schedule(true);
           });
         }
-        reportedFailure = needsReview || mcpFault ? message : null;
+        reportedFailure = mcpFault && !retrying ? message : null;
         let status = checkUi ? result.status : "hook-only";
         if (result.status === "ready" || !checkUi) {
           if (needsReview) status = "hook-review";
+          else if (retrying) status = "retrying";
           else if (mcpFault) status = "mcp-repair";
+          else if (inconclusive) status = "trust-unverified";
         }
         return { ...result, status,
           patchStatus: result.status, hookTrust, ...(mcpBinding ? { mcpBinding } : {}), ...(panelRecoveryFailed ? { panelRecoveryFailed } : {}) };
@@ -386,13 +423,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           }
           return { status: "hook-only", message, ...(mcpBinding ? { mcpBinding } : {}) };
         }
-        if (!manual && error.retryable === true && retryCount < retryDelaysMs.length) {
-          const delay = retryDelaysMs[retryCount++];
-          report(`Decision will retry the temporary integration failure (${retryCount}/${retryDelaysMs.length}).`);
-          clearTimeout(retryTimer);
-          retryTimer = setTimeout(() => {
-            if (!disposed) void inspect(true, false);
-          }, delay);
+        if (!manual && error.retryable === true && retry()) {
           return { status: "retrying", message };
         }
         if (manual || reportedFailure !== message) {
@@ -424,7 +455,15 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
       if (!disposed) void inspect(true, manual);
     }, manual ? 0 : 500);
   }
-  const recheckWorkspace = () => { if (awaitingWorkspace) schedule(); };
+  function changeScope() {
+    scopeGeneration++;
+    trustGeneration++;
+    clearTimeout(trustTimer);
+    integrationFault = null;
+    workspace = trustWorkspace(vscode);
+    schedule();
+  }
+  const recheckWorkspace = () => { if (workspace !== trustWorkspace(vscode)) changeScope(); };
   // VS Code can reinstall the same host version in place. The extension list
   // need not change when the installer replaces its files.
   let watchedRoot;
@@ -467,21 +506,22 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   context.subscriptions.push(output,
     vscode.commands.registerCommand("codexDecision.checkIntegration", () => inspect(false, true)),
     vscode.commands.registerCommand("codexDecision.repairIntegration", () => inspect(true, true)),
-    vscode.extensions.onDidChange(() => { watchHostFiles(); schedule(); }),
+    vscode.extensions.onDidChange(() => { watchHostFiles(); changeScope(); }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("codexDecision.autoRepairIntegration")) watchHostFiles();
       if (event.affectsConfiguration("codexDecision") ||
           event.affectsConfiguration("chatgpt.runCodexInWindowsSubsystemForLinux") ||
-          event.affectsConfiguration("chatgpt.cliExecutable")) schedule();
+          event.affectsConfiguration("chatgpt.cliExecutable")) changeScope();
     }),
     { dispose() {
       disposed = true;
+      clearTimeout(trustTimer);
       clearTimeout(timer);
       clearTimeout(retryTimer);
       for (const watcher of watchers) watcher.dispose();
     } });
   watchHostFiles();
   schedule();
-  return { inspect };
+  return { inspect, get integrationFault() { return integrationFault; } };
 }
 module.exports = { activateIntegration, runIntegration, patchStatus, failureMessage };

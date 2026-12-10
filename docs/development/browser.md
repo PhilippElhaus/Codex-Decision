@@ -8,7 +8,7 @@ python vscode-control/scripts/browser_quality.py --rounds 50 --seed 7 \
   --fallback-every 5 --out .local/quality/browser-review
 ```
 
-Linux CI uses Playwright and Chromium. The default native browser path supports Edge. [Browser fixtures](../../tests/browser) check widths, internal thread navigation, missing and late replies, connection states, settings, cumulative updates, totals, raw capture, reloads, and toolbar fallback.
+Linux CI uses Playwright and Chromium. The default native browser path supports Edge. [Browser fixtures](../../tests/browser) check widths, internal thread navigation, missing and late replies, connection states, settings, cumulative updates, per-thread totals, reloads, and toolbar fallback.
 
 `browser_quality.py` rotates seeded sizes and message order. Use `--panel <snapshot>` for a fixture, `--resident-panels` to clone messages inside the page, `--reload-every 500` for reload endurance, and `--fallback-every 10` for toolbar recovery. Compare timing between equivalent transports. Sending complete snapshots through the debugger includes driver overhead.
 

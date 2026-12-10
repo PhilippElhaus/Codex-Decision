@@ -159,10 +159,11 @@ try {
     Replace-One (Join-Path $control 'panel.js') 'this.extensionUri = extensionUri;' 'this.extensionUri = extensionUri; globalThis.__decisionIntegratedPanel = this;'
     $renderer = Join-Path $control 'webview\decision-panel.js'
     $text = [IO.File]::ReadAllText($renderer)
-    $needle = '    receiveResult(event.data);'
+    $needle = 'vscode.postMessage({ type: "ready" });'
     if (-not $text.Contains($needle)) { throw 'Native panel acknowledgement anchor changed.' }
-    $ack = ' vscode.postMessage({type:"decision-integrated-rendered", id:latestDecision?.id || null, rows:document.querySelectorAll(".batch-row").length, title:document.querySelector(".batch-title")?.textContent, activity:(document.querySelector(".activity-counts")?.textContent || "") + " " + (document.querySelector(".empty")?.textContent || ""), layout:document.querySelector(".batch-list") ? getComputedStyle(document.querySelector(".batch-list")).display : null, hidden:document.hidden, queued:resultQueue.length, paused:inspectionPaused});'
-    $text = $text.Insert($text.LastIndexOf($needle) + $needle.Length, $ack)
+    $ack = ' vscode.postMessage({type:"decision-integrated-rendered", id:latestDecision?.id || null, rows:document.querySelectorAll(".batch-row").length, title:document.querySelector(".batch-title")?.textContent, activity:document.querySelector(".activity-counts")?.textContent, layout:document.querySelector(".batch-list") ? getComputedStyle(document.querySelector(".batch-list")).display : null});'
+    $listener = 'window.addEventListener("message", ({data}) => { if (data?.type === "activity" || data?.type === "decision") {' + $ack + '} });'
+    $text = $text.Replace($needle, $listener + $needle)
     [IO.File]::WriteAllText($renderer, $text, $utf8)
     [IO.File]::WriteAllText((Join-Path $profile 'User\settings.json'), (@{
         'telemetry.telemetryLevel' = 'off'; 'update.mode' = 'none'; 'extensions.autoUpdate' = $false;

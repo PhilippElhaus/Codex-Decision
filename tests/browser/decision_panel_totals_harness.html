@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../../vscode-control/webview/decision-panel.css">
   <script>
     let saved = location.search.includes("restored") ? {panelMode:"totals"} : null;
-    window.acquireVsCodeApi = () => ({postMessage(){},getState:()=>saved,setState:value=>{saved=value;}});
+    window.acquireVsCodeApi = () => ({postMessage(){}, getState:()=>saved, setState:value=>{saved=value;}});
   </script>
 </head>
 <body>
@@ -15,111 +15,86 @@
   <script src="../../vscode-control/webview/decision-totals.js"></script>
   <script src="../../vscode-control/webview/decision-panel.js"></script>
   <script>
-    const initialRestored = !location.search.includes("restored") || document.querySelector(".totals-layout") !== null;
-    const activityA = {calls:9,skipped:144,message:"Synthetic thread A",totals:{seen:147,completed:3,
-      replaced:2,candidates:1,kept:0,responsesReceived:8,responsesValidated:7,requestFailures:1,requestCancelled:1,
-      linesRelevanceJudged:80,linesActuallyOmitted:70,errors:0,candidateReasons:{observe:1},
-      skipDetails:{protected_output:3,protected_command:4,protected_input:2},
-      skipCounts:{small:80,unsupported_result:40,sensitive:20,choice_kept_full_output:4}}};
-    const activityB = {calls:2,skipped:30,message:"Synthetic thread B",totals:{seen:31,completed:1,
-      replaced:1,candidates:0,kept:0,linesRelevanceJudged:18,linesActuallyOmitted:16,errors:0,candidateReasons:{observe:0},
-      skipCounts:{small:29,choice_kept_full_output:1}}};
-    const make = id => ({id,version:6,status:"replace",rows:[{line:1,excerpt:"Synthetic diagnostic",
-      action:"keep",reason:"protected",protected_reason:"diagnostic_or_completion",
-      can_omit:null,exact_needed:null,task_relevant:null,retention_index:null}],
-      totals:{seen:1,judged:0,kept:1,omitted:0,protected:1,unjudged:0,requests:1}});
-    const send = (decision,activity) => window.dispatchEvent(new MessageEvent("message",{data:{type:"decision",decision,activity}}));
-    const select = mode => document.querySelector(`[data-panel-mode="${mode}"]`).click();
-    const metric = name => document.querySelector(`[data-metric="${name}"] dd`)?.textContent;
-    send(make("a".repeat(32)),activityA);
-    select("totals");
-    const report = {initialRestored,
-      persistedMode:saved.panelMode === "totals",
-      totalsForA:metric("calls") === "9" && metric("seen") === "147" && metric("linesActuallyOmitted") === "70",
-      deliveryStatusClear:document.querySelector(".batch-status").textContent === "Saved totals" &&
-        document.querySelector(".batch-status").title.includes("not verified") &&
-        document.querySelector('[data-metric="replaced"] .metric-label').textContent === "Hook replacements" &&
-        document.querySelector('[data-metric="linesActuallyOmitted"] .metric-label').textContent === "Lines omitted by hook",
-      requestStages:metric("responsesReceived") === "8" && metric("responsesValidated") === "7" &&
-        metric("requestFailures") === "1" && metric("requestCancelled") === "1",
-      recordedSkipDefinition:document.querySelector('[data-metric="skipped"] .decision-help-text').textContent.includes("Named skip entries persisted in the health ledger.") &&
-        document.querySelector('[data-metric="skipped"] .decision-help-text').textContent.includes("Termination before the health write leaves no recorded skip entry."),
-      reasonsForA:document.querySelector('[data-reason="unsupported_result"] .reason-count')?.textContent === "40",
-      privacyDetails:document.querySelector('[data-reason="sensitive"] .reason-detail')?.textContent.includes("output 3 · command 4 · other input 2"),
-      previewReasonsForA:document.querySelector('[data-reason="observe"] .reason-count')?.textContent === "1",
-      conciseTotals:document.querySelector(".totals-note") === null &&
-        document.querySelectorAll(".totals-reasons th").length === 4,
-      helpHiddenUntilFocus:getComputedStyle(document.querySelector('.reason-detail')).visibility === "hidden",
-      headerForA:document.querySelector(".activity-counts").textContent === "9 API requests · 144 skipped outputs"};
-    send(make("b".repeat(32)),activityB);
-    report.switchToB = metric("calls") === "2" && metric("skipped") === "30" &&
-      document.querySelector('[data-reason="unsupported_result"]') === null && document.querySelector('[data-reason="observe"]') === null;
-    report.emptyPreviewHidden = document.querySelectorAll(".totals-heading").length === 1 &&
-      document.querySelector(".totals-heading").textContent === "Why outputs were skipped";
-    select("latest");
-    report.latestForB = document.querySelector(".batch-row")?.textContent.includes("Synthetic diagnostic") &&
-      document.querySelector(".activity-counts").textContent === "2 API requests · 30 skipped outputs";
-    const retainedRow = document.querySelector(".batch-row");
-    const skippedAfterDecision = {...activityB,skipped:31,
-      message:"Output too short to check.",
-      hookActivity:{kind:"skip",message:"Output too short to check."}};
-    window.dispatchEvent(new MessageEvent("message",{data:{type:"activity",activity:skippedAfterDecision}}));
-    report.latestSkipVisible = !document.querySelector(".activity-status").hidden &&
-      document.querySelector(".activity-status").textContent === "Output too short to check." &&
-      document.querySelector(".activity-counts").textContent === "2 API requests · 31 skipped outputs";
-    report.latestSkipPreservesDecision = document.querySelector(".batch-row") === retainedRow &&
-      document.querySelector(".batch-title").textContent === "0 / 1 removed" &&
-      document.querySelector(".batch-status").textContent === "Filtered" &&
-      document.querySelector(".batch-status").title.includes("not verified");
-    select("totals");
-    send(make("a".repeat(32)),activityA);
-    report.returnToA = metric("calls") === "9" && metric("seen") === "147";
-    const pendingActivity = {...activityA,calls:10,totals:{...activityA.totals,
-      partialCounters:["responsesReceived","responsesValidated","requestFailures","requestCancelled"]}};
-    window.dispatchEvent(new MessageEvent("message",{data:{type:"activity",activity:pendingActivity}}));
-    report.pendingRequestUpdates = metric("calls") === "10" && metric("completed") === "3" &&
-      metric("responsesReceived") === "≥8" && metric("responsesValidated") === "≥7" &&
-      metric("requestFailures") === "≥1" && metric("requestCancelled") === "≥1";
-    report.noOverflow = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
-    window.scrollTo(0,200);
-    report.stickyCounts = document.querySelector(".activity-counts").getBoundingClientRect().top >= 0;
-    window.scrollTo(0,0);
-    const app = document.getElementById("app"), previousMaxWidth = app.style.maxWidth;
-    app.style.maxWidth = "360px";
-    send(make("a".repeat(32)),{...pendingActivity,calls:Number.MAX_SAFE_INTEGER,
-      totals:{...pendingActivity.totals,seen:Number.MAX_SAFE_INTEGER}});
-    report.maxSafeCountersExact = metric("calls") === "9,007,199,254,740,991" &&
-      metric("seen") === "9,007,199,254,740,991";
-    report.maxSafeCountersNoOverflowAt360 = app.getBoundingClientRect().width <= 360 &&
-      app.scrollWidth <= app.clientWidth + 1 &&
+    const app = document.getElementById("app");
+    const header = () => app.querySelector(".activity-counts").textContent;
+    const metric = name => app.querySelector(`[data-metric="${name}"] dd`)?.textContent;
+    const labels = () => [...app.querySelectorAll("[data-metric] dt")].map(node => node.textContent).join("|");
+    const select = mode => app.querySelector(`[data-panel-mode="${mode}"]`).click();
+    const send = (decision, activity, scope) => window.dispatchEvent(new MessageEvent("message", {
+      data: {type:"decision", decision, activity, scope}
+    }));
+    const update = activity => window.dispatchEvent(new MessageEvent("message", {data: {type:"activity", activity}}));
+    const fits = () => app.scrollWidth <= app.clientWidth + 1 &&
       document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
-    app.style.maxWidth = previousMaxWidth;
-    send(make("a".repeat(32)),pendingActivity);
-    send(null,{calls:4,skipped:null,message:"Legacy synthetic thread",totals:{seen:null,errors:null,
-      partialCounters:["calls"],skipCounts:{}}});
-    report.unknownLegacyCounters = metric("seen") === "—" && metric("skipped") === "—" && metric("errors") === "—";
-    report.partialHistoryVisible = metric("calls") === "≥4" &&
-      document.querySelector(".activity-counts").textContent === "≥4 API requests · — skipped outputs";
-    report.unknownLegacyRequestStages = metric("responsesReceived") === "—" && metric("responsesValidated") === "—";
-    report.emptyReasonsHidden = document.querySelector(".totals-heading,.totals-reasons,.totals-note") === null;
-    send(null,{calls:4,skipped:2,message:"Partial protection history",totals:{
-      skipCounts:{sensitive:2},skipDetails:{protected_output:1,protected_command:1,protected_input:0},
-      skipReasonsPartial:true,skipDetailsPartial:true}});
-    report.partialProtectionDetails = document.querySelector('[data-reason="sensitive"] .reason-count')?.textContent === "≥2" &&
-      document.querySelector('[data-reason="sensitive"] .reason-detail')?.textContent ===
-        "Recorded protection: output ≥1 · command ≥1 · other input ≥0.";
-    send(null,{calls:null,skipped:null,unavailable:true,message:"Saved activity could not be read for this thread."});
-    report.failedReadRetainsScope = document.querySelector(".batch-status").textContent === "Saved activity unavailable" && metric("calls") === "—";
+
+    const decision = {version:6,id:"a".repeat(32),status:"replace",
+      rows:[{line:1,excerpt:"Synthetic diagnostic",action:"keep",reason:"protected",protected_reason:"diagnostic_or_completion",
+        can_omit:null,exact_needed:null,task_relevant:null,retention_index:null}],
+      totals:{seen:1,judged:0,kept:1,omitted:0,protected:1,unjudged:0,requests:1}};
+    // Older panel messages can contain diagnostics and private captures. Neither belongs in the displayed totals.
+    const activityA = {calls:9,skipped:144,totals:{completed:3,replaced:2,linesActuallyOmitted:70,
+      responsesReceived:8,requestFailures:1,candidates:1,skipCounts:{small:144}},
+      rawSkips:{enabled:true,scope:1,entries:[{id:"old",response_json:"private synthetic skipped payload"}]}};
+    const activityB = {calls:1,skipped:30,totals:{completed:1,replaced:0,linesActuallyOmitted:0}};
+    const noSkipped = () => !app.querySelector("input[type=checkbox],.raw-skips,.totals-reasons") &&
+      !/skipped output|private synthetic skipped payload/i.test(app.textContent);
+
+    const report = {initialRestored:!location.search.includes("restored") ||
+      app.querySelector('[data-panel-mode="totals"]').getAttribute("aria-pressed") === "true"};
+    send(decision, activityA);
+    select("totals");
+    report.persistedMode = saved.panelMode === "totals";
+    report.conciseTotals = labels() === "Outputs evaluated|Outputs shortened|Lines removed" &&
+      header() === "9 API calls" && metric("completed") === "3" && metric("replaced") === "2" &&
+      metric("linesActuallyOmitted") === "70" && noSkipped();
+    send(decision, activityB);
+    report.switchToB = header() === "1 API call" && metric("completed") === "1" &&
+      metric("replaced") === "0" && metric("linesActuallyOmitted") === "0";
+    select("latest");
+    const retainedRow = app.querySelector(".batch-row");
+    update({...activityB,skipped:31,hookActivity:{kind:"skip",message:"Output too short to check."}});
+    report.routineSkipPreservesDecision = app.querySelector(".batch-row") === retainedRow &&
+      retainedRow.textContent.includes("Synthetic diagnostic") && !app.textContent.includes("Output too short to check.") &&
+      header() === "1 API call" && noSkipped();
+    retainedRow.dispatchEvent(new Event("pointerdown", {bubbles:true}));
+    const newer = {...decision, id:"b".repeat(32), rows:[{...decision.rows[0], excerpt:"Second diagnostic"}]};
+    send(newer, activityA);
+    report.inspectedResultHeld = app.querySelector(".batch-row").textContent.includes("Synthetic diagnostic") &&
+      !app.querySelector(".resume-live").hidden && header() === "9 API calls";
+    app.querySelector(".resume-live").click();
+    report.resumeShowsLatest = app.querySelector(".batch-row").textContent.includes("Second diagnostic") &&
+      app.querySelector(".resume-live").hidden;
+    app.querySelector(".batch-row").dispatchEvent(new Event("pointerdown", {bubbles:true}));
+    window.dispatchEvent(new MessageEvent("message", {data: {type:"decision", decision, scope:2}}));
+    report.threadSwitchDropsInspection = app.querySelector(".batch-row").textContent.includes("Synthetic diagnostic") &&
+      app.querySelector(".resume-live").hidden && header() === "— API calls";
+    select("totals");
+    send(decision, activityA);
+    report.returnToA = header() === "9 API calls" && metric("completed") === "3";
+    app.querySelector('[data-panel-mode="totals"]').focus();
+    update({...activityA,calls:10,totals:{...activityA.totals,completed:4,replaced:3,linesActuallyOmitted:80}});
+    report.tabFocusPreserved = document.activeElement === app.querySelector('[data-panel-mode="totals"]');
+    report.liveUpdates = header() === "10 API calls" && metric("completed") === "4" &&
+      metric("replaced") === "3" && metric("linesActuallyOmitted") === "80" && fits();
+
+    app.style.maxWidth = "360px";
+    const largest = Number.MAX_SAFE_INTEGER;
+    update({calls:largest,totals:{completed:largest,replaced:largest,linesActuallyOmitted:largest}});
+    report.largeCounters = metric("linesActuallyOmitted") === "9,007,199,254,740,991" &&
+      app.getBoundingClientRect().width <= 360 && fits();
+    app.style.maxWidth = "";
+    send(null,{calls:4,totals:{completed:3,linesActuallyOmitted:null,partialCounters:["calls","completed"]}});
+    report.partialHistory = header() === "≥4 API calls" && metric("completed") === "≥3" &&
+      metric("replaced") === "—" && metric("linesActuallyOmitted") === "—";
+    send(null,{calls:null,unavailable:true,message:"Saved activity could not be read for this thread."});
+    report.unreadable = !app.querySelector("[data-metric]") && app.textContent.includes("Saved activity could not be read for this thread.");
     send(null,activityB);
-    report.failedReadRecovers = document.querySelector(".batch-status").textContent === "Saved totals" && metric("calls") === "2";
-    send(null,{...activityB,totals:{...activityB.totals,replaced:0,linesActuallyOmitted:0}});
-    report.emptyReplacementsStayNeutral = document.querySelector(".batch-status").textContent === "Saved totals";
+    report.recovered = header() === "1 API call" && metric("completed") === "1";
     send(null,null);
-    report.noThreadClearsCounters = metric("calls") === "—" && document.querySelector(".activity-counts").textContent.includes("— API requests");
-    report.noThreadIsConcise = document.querySelectorAll(".totals-metric").length === 14 &&
-      document.querySelector(".totals-heading,.totals-reasons,.totals-note") === null;
-    document.body.dataset.result=JSON.stringify(report);
-    document.title=Object.values(report).every(Boolean) ? "DECISION_TOTALS_READY" : "DECISION_TOTALS_FAILED";
+    report.noThread = !app.querySelector("[data-metric]") && app.textContent.includes("Select a Codex thread to see its activity.") && noSkipped();
+
+    document.body.dataset.result = JSON.stringify(report);
+    document.title = Object.values(report).every(Boolean) ? "DECISION_TOTALS_READY" : "DECISION_TOTALS_FAILED";
   </script>
 </body>
 </html>

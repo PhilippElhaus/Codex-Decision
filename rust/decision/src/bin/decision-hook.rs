@@ -71,6 +71,8 @@ mod storage;
 use storage::*;
 #[path = "decision-hook/private_file.rs"]
 mod private_file;
+#[path = "decision-hook/private_record.rs"]
+mod private_record;
 use private_file::*;
 #[path = "decision-hook/retention.rs"]
 mod retention;
@@ -78,9 +80,6 @@ use retention::*;
 #[path = "decision-hook/telemetry.rs"]
 mod telemetry;
 use telemetry::*;
-#[path = "decision-hook/raw_skips.rs"]
-mod raw_skips;
-use raw_skips::*;
 #[path = "decision-hook/snapshot.rs"]
 mod snapshot;
 use snapshot::*;
@@ -98,6 +97,8 @@ mod pipeline;
 use pipeline::*;
 #[path = "decision-hook/assistance_runtime.rs"]
 mod assistance_runtime;
+#[path = "decision-hook/failed_test.rs"]
+mod failed_test;
 #[path = "decision-hook/handoff.rs"]
 mod handoff;
 #[path = "decision-hook/hook_events.rs"]

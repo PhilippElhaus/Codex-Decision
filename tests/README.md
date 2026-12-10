@@ -42,7 +42,7 @@ The `assistance_process` Cargo target exercises prompt capture, multi-hunk patch
 
 Linux runs standard permissions and repeats telemetry contracts with `umask 077`. Native process tests cover exact originals, incomplete and failed batches, privacy, request bounds, publication/interruption recovery, configuration, trust inspection, and pinned patch lifecycle. Native Windows checks cover installers, bounded reads, credentials, private records, updates, telemetry, and atomic writes. File-link checks can skip when the platform lacks link permission; directory-junction checks remain separate.
 
-Node covers the host/route bridges, settings, per-thread state, panel recovery, private paths, provider transport and TLS, updater verification, publication readers, and log retention. Python covers packaging, installer preservation, documentation links, and TIA fallback boundaries. Chromium renders the real composer, settings, totals, raw inspector, and panel code. Packaging verifies both production runtimes and exact source bytes.
+Node covers the host/route bridges, settings, per-thread state, panel recovery, private paths, provider transport and TLS, updater verification, publication readers, and log retention. Python covers packaging, installer preservation, documentation links, and TIA fallback boundaries. Chromium renders the real composer, settings and both Decision panel tabs. Packaging verifies both production runtimes and exact source bytes.
 
 More procedures:
 
