@@ -253,6 +253,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   let reloadOffered = false;
   const selectedHost = () => vscode.extensions.getExtension("openai.chatgpt");
   const configuration = () => vscode.workspace.getConfiguration("codexDecision");
+  const automaticUi = () => configuration().get("autoRepairIntegration", true) !== false;
   function notify(method, message, actions, selected) {
     try {
       const reply = vscode.window[method](message, ...actions);
@@ -307,7 +308,8 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           if (hostChanged()) return { status: "host-changed" };
         }
         if (/^\d+\.\d+\.\d+$/.test(host?.packageJSON?.version || "")) hostVersion = host.packageJSON.version;
-        const result = await runIntegration({
+        const checkUi = manual || automaticUi();
+        const result = checkUi ? await runIntegration({
           host,
           controlRoot: context.extensionUri.fsPath,
           dataDirectory: installation?.dataDirectory || dataDirectory?.(),
@@ -315,7 +317,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           backend: installation?.backend,
           marketplacePath: installation?.marketplacePath,
           localAppData, repair, platform, run, io,
-        });
+        }) : { status: "disabled", version: hostVersion, changed: false };
         if (disposed || result.status === "unsupported-platform") return result;
         const hookTrust = await checkTrust(vscode, installation);
         if (disposed) return;
@@ -330,7 +332,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         clearTimeout(retryTimer);
         retryCount = 0;
         let panelRecoveryFailed = false;
-        if (repair) {
+        if (repair && (manual || automaticUi())) {
           try {
             const migratePanel = result.status === "ready" && typeof context.globalState?.get === "function" &&
               typeof context.globalState?.update === "function" && context.globalState.get(PANEL_VERSION_KEY) !== CONTROL_VERSION;
@@ -347,20 +349,24 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         hostFilesChanged = false;
         const patchNotice = result.changed ? "The Decision UI patch was repaired. Reload VS Code to activate it."
           : peerReload ? "The Decision UI patch is verified. Reload VS Code to use the changed Codex files."
+          : !checkUi ? "Automatic Decision UI repair is disabled."
           : result.status === "ready" ? "The Decision UI patch is verified." : "The Decision UI patch needs repair.";
         const mcpFault = mcpBinding === "failed";
         const mcpNotice = mcpFault ? " Decision MCP binding could not be verified. Run Decision: Repair Integration to retry." : "";
         const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice + " " + trustNotice + mcpNotice;
         if (manual || needsReload || ((needsReview || mcpFault) && reportedFailure !== message)) {
-          const actions = needsReload ? ["Reload Window"] : result.status !== "ready" || mcpFault ? ["Repair Integration"] : [];
+          const actions = needsReload ? ["Reload Window"] : (checkUi && result.status !== "ready") || mcpFault ? ["Repair Integration"] : [];
           notify(needsReview || mcpFault ? "showWarningMessage" : "showInformationMessage", message, actions, (selected) => {
             if (selected === "Reload Window") return vscode.commands.executeCommand("workbench.action.reloadWindow");
             if (selected === "Repair Integration") schedule(true);
           });
         }
         reportedFailure = needsReview || mcpFault ? message : null;
-        const status = result.status === "ready" && needsReview ? "hook-review"
-          : result.status === "ready" && mcpFault ? "mcp-repair" : result.status;
+        let status = checkUi ? result.status : "hook-only";
+        if (result.status === "ready" || !checkUi) {
+          if (needsReview) status = "hook-review";
+          else if (mcpFault) status = "mcp-repair";
+        }
         return { ...result, status,
           patchStatus: result.status, hookTrust, ...(mcpBinding ? { mcpBinding } : {}), ...(panelRecoveryFailed ? { panelRecoveryFailed } : {}) };
       } catch (error) {
@@ -380,13 +386,12 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           }
           return { status: "hook-only", message, ...(mcpBinding ? { mcpBinding } : {}) };
         }
-        if (!manual && error.retryable === true && retryCount < retryDelaysMs.length &&
-            configuration().get("autoRepairIntegration", true) !== false) {
+        if (!manual && error.retryable === true && retryCount < retryDelaysMs.length) {
           const delay = retryDelaysMs[retryCount++];
           report(`Decision will retry the temporary integration failure (${retryCount}/${retryDelaysMs.length}).`);
           clearTimeout(retryTimer);
           retryTimer = setTimeout(() => {
-            if (!disposed && configuration().get("autoRepairIntegration", true) !== false) void inspect(true, false);
+            if (!disposed) void inspect(true, false);
           }, delay);
           return { status: "retrying", message };
         }
@@ -416,7 +421,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     retryCount = 0;
     timer = setTimeout(async () => {
       if (inFlight) await inFlight;
-      if (!disposed && (manual || configuration().get("autoRepairIntegration", true) !== false)) void inspect(true, manual);
+      if (!disposed) void inspect(true, manual);
     }, manual ? 0 : 500);
   }
   const recheckWorkspace = () => { if (awaitingWorkspace) schedule(); };
@@ -425,7 +430,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   let watchedRoot;
   const watchers = [];
   function watchHostFiles() {
-    const root = selectedHost()?.extensionUri;
+    const root = automaticUi() ? selectedHost()?.extensionUri : undefined;
     if (root?.toString() === watchedRoot) return;
     for (const watcher of watchers.splice(0)) watcher.dispose();
     watchedRoot = root?.toString();
@@ -441,6 +446,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, pattern));
         watchers.push(watcher);
         const changed = uri => {
+          if (!automaticUi()) return;
           if (pattern === "extension.js" || pattern === "index.html" || /\/decision-(?:control\.js|settings\.js|icon\.png)$/.test(uri?.path)) {
             hostFilesChanged = true;
           }
@@ -463,6 +469,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     vscode.commands.registerCommand("codexDecision.repairIntegration", () => inspect(true, true)),
     vscode.extensions.onDidChange(() => { watchHostFiles(); schedule(); }),
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("codexDecision.autoRepairIntegration")) watchHostFiles();
       if (event.affectsConfiguration("codexDecision") ||
           event.affectsConfiguration("chatgpt.runCodexInWindowsSubsystemForLinux") ||
           event.affectsConfiguration("chatgpt.cliExecutable")) schedule();

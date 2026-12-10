@@ -208,7 +208,7 @@ function extensionFixture(setup, bootstrap, globalState, options = {}) {
   const log = [];
   const executed = [];
   const listeners = {};
-  const settings = { autoRepairIntegration: true };
+  const settings = { autoRepairIntegration: options.autoRepairIntegration ?? true };
   const context = { extensionUri: { fsPath: setup.options.controlRoot }, subscriptions: [], globalState };
   const vscode = {
     window: {
@@ -504,7 +504,7 @@ test("temporary installation failures recover automatically with a bounded retry
   }
 });
 
-test("configuration refusals never retry and disabling automatic repair cancels temporary recovery", async () => {
+test("configuration changes debounce pending retries before checking the new settings", async () => {
   for (const retryable of [false, true]) {
     const setup = fixture();
     let attempts = 0;
@@ -631,6 +631,13 @@ test("in-place host file changes reconcile the bundle and dispose old watches", 
     extension.listeners.extensions();
     assert.ok(hostWatcher.disposed);
     assert.equal(watchers.filter(watcher => !watcher.disposed).length, 4);
+    extension.settings.autoRepairIntegration = false;
+    extension.listeners.config({ affectsConfiguration: () => true });
+    assert.ok(watchers.every(watcher => watcher.disposed));
+    await waitFor(() => installs === 5);
+    hostWatcher.change();
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(installs, 5, "a queued event from a disposed watcher must not schedule bootstrap");
   } finally { extension.dispose(); }
   assert.ok(watchers.every(watcher => watcher.disposed));
 });
@@ -715,13 +722,27 @@ test("manual check bootstraps once, uses verified runtime data, and only probes 
   } finally { extension.dispose(); }
 });
 
-test("disabling automatic repair preserves the manual verified repair command", async () => {
+test("disabling automatic UI repair keeps hook and MCP updates, runtime switches and manual commands", async () => {
   const setup = fixture(["unpatched", "applied", "ready"]);
-  const extension = extensionFixture(setup, Promise.resolve());
+  let installs = 0;
+  const bindings = [];
+  let distro = "Ubuntu";
+  const extension = extensionFixture(setup, async () => {
+    if (++installs === 1) throw Object.assign(new Error("temporary install failure"), { retryable: true });
+    return { status: "installed", distro, pluginRoot: "/installed", decisionctl: "/installed/decisionctl", codex: "/codex" };
+  }, undefined, { autoRepairIntegration: false, retryDelaysMs: [5],
+    syncMcp: async install => { bindings.push(install.distro); return "current"; } });
   try {
-    extension.settings.autoRepairIntegration = false;
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await waitFor(() => bindings.length === 1);
+    assert.equal(installs, 2, "startup retries temporary hook installer failures while UI repair is disabled");
+    distro = "Debian";
+    extension.listeners.config({ affectsConfiguration: key => key === "chatgpt.runCodexInWindowsSubsystemForLinux" });
+    await waitFor(() => bindings.length === 2);
+    assert.deepEqual(bindings, ["Ubuntu", "Debian"]);
     assert.deepEqual(setup.calls, []);
+    assert.deepEqual(extension.executed, []);
+    assert.deepEqual(extension.notifications, []);
+    distro = "Ubuntu";
     assert.equal((await extension.commands.get("codexDecision.repairIntegration")()).status, "ready");
     assert.deepEqual(setup.actions(), ["status", "apply", "status"]);
   } finally { extension.dispose(); }
