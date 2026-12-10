@@ -29,6 +29,7 @@ test("only a newer stable release with one exact digest-bound VSIX is selected",
   for (const modify of [
     value => { value.draft = true; }, value => { value.prerelease = true; },
     value => { value.tag_name = "v0.16.0-beta.1"; }, value => { value.tag_name = "v00.16.0"; },
+    value => { value.tag_name = "0.16.0"; },
     value => { value.assets = []; }, value => { value.assets.push(value.assets[0]); },
     value => { value.assets[0].digest = null; }, value => { value.assets[0].digest = "sha256:invalid"; },
     value => { value.assets[0].size = 50_000_001; }, value => { value.assets[0].size = -1; },
@@ -227,6 +228,48 @@ test("disable and disposal abort pending automatic checks, and disabled installa
   } finally { setup.dispose(); }
 });
 
+test("a newly unsupported Codex host gets one immediate automatic release check", async () => {
+  let time = 3_600_000, requests = 0;
+  const setup = activation({ now: () => time, request: async () => {
+    requests++;
+    return Buffer.from(JSON.stringify(release("0.15.1")));
+  } });
+  try {
+    // The last check from a previously installed control used the legacy numeric format.
+    setup.values.set("codexDecision.updates.lastCheck", time);
+    assert.equal((await setup.updater.check()).status, "skipped");
+    const changed = { hostVersion: "26.1201.100" };
+    setup.config.autoUpdate = false;
+    assert.equal((await setup.updater.check(changed)).status, "skipped");
+    setup.config.autoUpdate = true;
+    assert.equal((await setup.updater.check(changed)).status, "current");
+    assert.equal((await setup.updater.check(changed)).status, "skipped");
+    assert.equal((await setup.updater.check({ hostVersion: "26.1202.100" })).status, "current");
+    assert.equal((await setup.updater.check(changed)).status, "skipped");
+    time += 24 * 3_600_000;
+    assert.equal((await setup.updater.check(changed)).status, "current");
+    assert.equal(requests, 3);
+  } finally { setup.dispose(); }
+});
+
+test("failed compatibility lookups retry on the next hourly tick", async () => {
+  let time = 1_000_000, requests = 0;
+  const setup = activation({ now: () => time, request: async () => {
+    if (++requests === 1) throw new Error("offline");
+    return Buffer.from(JSON.stringify(release("0.15.1")));
+  } });
+  try {
+    const changed = { hostVersion: "26.1201.100" };
+    assert.equal((await setup.updater.check(changed)).status, "failed");
+    assert.equal((await setup.updater.check(changed)).status, "skipped");
+    time += 3_600_000;
+    assert.equal((await setup.updater.check()).status, "current");
+    time += 3_600_000;
+    assert.equal((await setup.updater.check(changed)).status, "skipped");
+    assert.equal(requests, 2);
+  } finally { setup.dispose(); }
+});
+
 test("digest failures prevent installation and automatic failures stay quiet with safe diagnostics", async () => fixture(async root => {
   const setup = activation({ tempRoot: root, download: downloadRelease, request: async url => url === RELEASE_API
     ? Buffer.from(JSON.stringify(release())) : Buffer.from("corrupt") });
@@ -258,10 +301,12 @@ test("concurrent commands share one check and reload runs only after the user's 
   try {
     const first = setup.updater.check({ manual: true });
     await begun;
-    const second = setup.updater.check({ manual: true });
+    const changed = { hostVersion: "26.1201.100" };
+    const second = setup.updater.check(changed);
     releaseRequest(Buffer.from(JSON.stringify(release())));
     assert.equal((await first).status, "installed");
     assert.equal((await second).status, "installed");
+    assert.equal((await setup.updater.check(changed)).status, "skipped");
     assert.equal(requests, 1);
     assert.equal(setup.calls.length, 1);
     choose("Reload Window");

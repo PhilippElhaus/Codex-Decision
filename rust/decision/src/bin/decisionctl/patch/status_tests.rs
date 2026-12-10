@@ -133,6 +133,80 @@ fn status_is_read_only_and_distinguishes_installed_upgrades_and_restores() {
 }
 
 #[test]
+fn host_reinstall_repairs_only_reviewed_originals_and_recorded_decision_assets() {
+    for replaced in [&[HOST, INDEX][..], &[HOST, INDEX, IMAGE, ROUTE]] {
+        let fixture = Fixture::new();
+        fixture.apply();
+        let manifest = exact(&fixture.backup, "manifest.json").unwrap();
+        for logical in replaced {
+            let path = fixture.spec.physical(logical);
+            fs::copy(fixture.backup.join(path), fixture.root.join(path)).unwrap();
+        }
+        fs::remove_file(fixture.root.join(CONTROL)).unwrap();
+        assert_eq!(fixture.state(&fixture.repo).unwrap(), "outdated");
+        let update = || {
+            lifecycle::update(
+                &fixture.repo,
+                &fixture.root,
+                &fixture.backup,
+                &fixture.spec,
+                &fixture.bridges,
+            )
+        };
+        let settings = exact(&fixture.root, SETTINGS).unwrap();
+        fs::write(fixture.root.join(SETTINGS), "another extension's file").unwrap();
+        assert!(fixture.state(&fixture.repo).is_err());
+        assert!(update().is_err());
+        assert!(!fixture.root.join(CONTROL).exists());
+        assert_eq!(
+            exact(&fixture.backup, HOST).unwrap(),
+            exact(&fixture.root, HOST).unwrap()
+        );
+        fs::write(fixture.root.join(SETTINGS), settings).unwrap();
+        update().unwrap();
+        assert_eq!(fixture.state(&fixture.repo).unwrap(), "ready");
+        assert_eq!(manifest, exact(&fixture.backup, "manifest.json").unwrap());
+        lifecycle::restore(&fixture.root, &fixture.backup, &fixture.spec).unwrap();
+        assert_eq!(fixture.state(&fixture.repo).unwrap(), "unpatched");
+    }
+}
+
+#[test]
+fn legacy_rollback_gains_all_reviewed_originals_after_a_clean_host_reinstall() {
+    let fixture = Fixture::new();
+    fixture.apply();
+    lifecycle::restore(&fixture.root, &fixture.backup, &fixture.spec).unwrap();
+    let mut legacy: Value =
+        serde_json::from_slice(&exact(&fixture.backup, "manifest.json").unwrap()).unwrap();
+    for (logical, field) in [(IMAGE, "originalImage"), (ROUTE, "originalRoute")] {
+        let physical = fixture.spec.physical(logical);
+        fs::remove_file(fixture.backup.join(physical)).unwrap();
+        legacy.as_object_mut().unwrap().remove(field);
+        legacy["patched"].as_object_mut().unwrap().remove(physical);
+    }
+    fs::write(
+        fixture.backup.join("manifest.json"),
+        serde_json::to_vec(&legacy).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fixture.state(&fixture.repo).unwrap(), "unpatched");
+    fixture.apply();
+    assert_eq!(fixture.state(&fixture.repo).unwrap(), "ready");
+    lifecycle::restore(&fixture.root, &fixture.backup, &fixture.spec).unwrap();
+    for logical in [HOST, INDEX, IMAGE, ROUTE] {
+        let file = fixture.spec.physical(logical);
+        assert_eq!(
+            hash(&exact(&fixture.root, file).unwrap()),
+            fixture.spec.hash(logical)
+        );
+        assert_eq!(
+            hash(&exact(&fixture.backup, file).unwrap()),
+            fixture.spec.hash(logical)
+        );
+    }
+}
+
+#[test]
 fn status_refuses_host_rollback_and_metadata_tampering() {
     for target in ["host", "rollback", "metadata", "removed-digest"] {
         let fixture = Fixture::new();

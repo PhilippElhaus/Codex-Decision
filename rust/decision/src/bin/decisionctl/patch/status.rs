@@ -16,22 +16,26 @@ pub(super) fn read(
             lifecycle::manifest(backup, spec)?;
             lifecycle::validate_originals(backup, spec)?;
         }
-        for asset in [CONTROL, SETTINGS, ICON] {
-            if root.join(asset).exists() || root.join(asset).is_symlink() {
-                return Err(format!("Codex asset already exists: {asset}"));
+        let leftover = [CONTROL, SETTINGS, ICON]
+            .into_iter()
+            .find(|asset| root.join(asset).exists() || root.join(asset).is_symlink());
+        match leftover {
+            None => return Ok("unpatched"),
+            Some(asset) if !backup.exists() => {
+                return Err(format!("Codex asset already exists: {asset}"))
             }
+            Some(_) => (),
         }
-        return Ok("unpatched");
     }
     let metadata = lifecycle::manifest(backup, spec)?;
-    lifecycle::validate_patched(root, &metadata, spec)?;
+    lifecycle::validate_patched(root, &metadata, spec, true)?;
     lifecycle::validate_originals(backup, spec)?;
     let original = lifecycle::saved_originals(root, backup, spec)?;
     let wanted = changed(repo, &original, spec, bridges)?;
     let mut current = true;
     for (path, bytes) in wanted {
         if metadata["patched"].get(path).is_some() {
-            current &= exact(root, path)? == bytes;
+            current &= root.join(path).exists() && exact(root, path)? == bytes;
         } else {
             current = false;
             if [CONTROL, SETTINGS, ICON].contains(&path) {

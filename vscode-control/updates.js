@@ -13,6 +13,7 @@ const RELEASE_API = "https://api.github.com/repos/PhilippElhaus/Codex-Decision/r
 const RELEASE_BASE = "https://github.com/PhilippElhaus/Codex-Decision/releases/download/";
 const MAX_VSIX_BYTES = 50_000_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const RETRY_MS = 60 * 60 * 1000;
 const LAST_CHECK = "codexDecision.updates.lastCheck";
 
 function refusal(message) { return Object.assign(new Error(message), { decisionUpdate: true }); }
@@ -34,7 +35,9 @@ function releaseCandidate(release, currentVersion = CURRENT_VERSION) {
     throw refusal("GitHub did not return a stable Decision release");
   }
   const version = release.tag_name.replace(/^v/, "");
-  if (!stableVersion(version) || !stableVersion(currentVersion)) throw refusal("Decision release version is invalid");
+  if (release.tag_name !== `v${version}` || !stableVersion(version) || !stableVersion(currentVersion)) {
+    throw refusal("Decision release version is invalid");
+  }
   if (!newer(version, currentVersion)) return null;
   const name = `codex-decision-${version}.vsix`;
   const assets = Array.isArray(release.assets) ? release.assets.filter(asset => asset?.name === name) : [];
@@ -191,6 +194,7 @@ function activateUpdates(vscode, context, options = {}) {
   let installedVersion = loadedVersion;
   output.appendLine(`Decision updater loaded for control ${loadedVersion}.`);
   let inFlight = null, controller = null, disposed = false, activeManual = false;
+  let checkingHosts, unsavedCheck;
   function notify(method, message, action) {
     try {
       void Promise.resolve(vscode.window[method](message, ...(action ? [action] : []))).then(async selected => {
@@ -202,26 +206,51 @@ function activateUpdates(vscode, context, options = {}) {
       }).catch(() => {});
     } catch { /* Notifications must not hold installation or cleanup open. */ }
   }
-  async function check({ manual = false } = {}) {
+  async function check({ manual = false, hostVersion } = {}) {
     if (disposed) return { status: "cancelled" };
-    if (inFlight) return inFlight;
-    const lastCheck = context.globalState?.get?.(LAST_CHECK);
-    if (!manual && (!production || !enabled() || typeof lastCheck === "number" && lastCheck <= now() && now() - lastCheck < DAY_MS)) {
+    if (inFlight) {
+      if (stableVersion(hostVersion) && production && enabled()) checkingHosts.add(hostVersion);
+      return inFlight;
+    }
+    const previous = unsavedCheck ?? context.globalState?.get?.(LAST_CHECK);
+    // Older releases stored only the time of the last attempt.
+    const lastTime = typeof previous === "number" ? previous : previous?.time;
+    const hosts = Array.isArray(previous?.hosts) ? previous.hosts : [];
+    const newHost = stableVersion(hostVersion) && !hosts.includes(hostVersion);
+    const time = now();
+    const interval = previous?.completed === false ? RETRY_MS : DAY_MS;
+    const recent = Number.isFinite(lastTime) && lastTime <= time && time - lastTime < interval;
+    if (!manual && (!production || !enabled() || !newHost && recent)) {
       return { status: "skipped" };
     }
+    // An interrupted download or failed install can retry on the next hourly tick.
+    checkingHosts = new Set(hosts);
+    if (newHost) checkingHosts.add(hostVersion);
+    const record = async completed => {
+      unsavedCheck = { time, completed, hosts: [...checkingHosts].slice(-8) };
+      if (!context.globalState?.update) return;
+      try {
+        await context.globalState.update(LAST_CHECK, unsavedCheck);
+        unsavedCheck = undefined;
+      } catch {
+        if (!disposed) output.appendLine("Decision could not save the update check time.");
+      }
+    };
     controller = new AbortController();
     activeManual = manual;
     const signal = controller.signal;
     const task = (async () => {
       let downloaded;
+      let completed = false;
       try {
         output.appendLine(`Checking GitHub releases for an update to Decision ${installedVersion}.`);
-        await context.globalState?.update?.(LAST_CHECK, now());
+        await record(false);
         const bytes = await request(RELEASE_API, { maxBytes: 1_000_000, signal });
         let release;
         try { release = JSON.parse(bytes.toString("utf8")); } catch { throw refusal("GitHub returned invalid Decision release metadata"); }
         const candidate = releaseCandidate(release, installedVersion);
         if (!candidate) {
+          completed = true;
           output.appendLine(`No newer stable Decision release than ${installedVersion} is available.`);
           if (manual) notify("showInformationMessage", installedVersion === loadedVersion
             ? `Decision ${installedVersion} is up to date.`
@@ -234,6 +263,7 @@ function activateUpdates(vscode, context, options = {}) {
         // A Uri selects VSIX installation. A string would select a Marketplace ID.
         await vscode.commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(downloaded.filename));
         installedVersion = candidate.version;
+        completed = true;
         output.appendLine(`Decision ${installedVersion} was installed from its verified GitHub release VSIX. Reload VS Code to activate it.`);
         if (!disposed) notify("showInformationMessage", `Decision ${installedVersion} is installed. Reload VS Code to activate the update.`, "Reload Window");
         return { status: "installed", version: installedVersion };
@@ -248,11 +278,12 @@ function activateUpdates(vscode, context, options = {}) {
           try { await downloaded.cleanup(); }
           catch { if (!disposed) output.appendLine("Decision update temporary files could not be removed safely."); }
         }
+        await record(completed);
       }
     })();
     inFlight = task;
     try { return await task; }
-    finally { if (inFlight === task) { inFlight = null; controller = null; } }
+    finally { if (inFlight === task) { inFlight = null; controller = null; checkingHosts = null; } }
   }
   const startup = setTimeout(() => { void check(); }, options.delayMs ?? 2000);
   const interval = setInterval(() => { void check(); }, options.checkEveryMs ?? 60 * 60 * 1000);

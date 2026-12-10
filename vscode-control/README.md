@@ -6,7 +6,7 @@ Install the release VSIX through **Extensions → … → Install from VSIX…**
 
 Connect through OpenAI Decisions, TypeSafe Jev, or a compatible custom endpoint. Saved secrets stay private. Click **decision** to change the selected thread. Settings apply to the installation. The panel provides Latest, Totals, and optional local skipped-output capture.
 
-Composer integration applies to reviewed Codex assets. Other builds keep the hook and report composer availability in Decision Integration and in the manual integration check. Repairs preserve runtime rollback copies and cached paths needed by existing threads. Start a new thread to load an updated hook. Automatic stable-release updates verify size and SHA-256, then offer a reload. Disable `codexDecision.autoUpdate` for manual checks.
+Decision watches the installed Codex files and repairs the composer on supported builds, including after a partial reinstall. A newly unsupported build keeps the hook available and triggers a stable-release check. The VSIX keeps the control, hook, CLI and skill on the same release and refreshes standard MCP registrations that use an older hook. Start a new thread to load an updated hook. Automatic updates verify the package size and SHA-256 and offer a window reload. Disable `codexDecision.autoUpdate` for manual checks.
 
 Prepared hook output does not establish delivered context or token savings. Code-mode wrappers can still print original nested results.
 

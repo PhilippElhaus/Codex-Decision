@@ -5,6 +5,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { wslLocation, decisionDirectoryForHost } = require("./private-paths");
+const { version, codexDecisionHookVersion } = require("./package.json");
 const runFile = promisify(execFile);
 const MANAGED_DATA_KEY = "codexDecision.installation.managedDataDirectory";
 const REMOTE_DATA_KEY = "codexDecision.installation.remoteDataDirectory";
@@ -95,8 +96,12 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
   const extensionRoot = context.extensionPath || context.extensionUri?.fsPath;
   if (!extensionRoot) return { status: "not-packaged" };
   const payload = path.join(extensionRoot, "plugin");
-  try { await fs.access(path.join(payload, ".codex-plugin", "plugin.json")); }
-  catch { return { status: "not-packaged" }; }
+  let manifest;
+  try { manifest = JSON.parse(await fs.readFile(path.join(payload, ".codex-plugin", "plugin.json"), "utf8")); }
+  catch { throw new Error("The Decision VSIX has an incomplete hook payload"); }
+  if (manifest?.name !== "codex-decision" || manifest.version !== version || version !== codexDecisionHookVersion) {
+    throw new Error("Decision control and bundled hook versions differ; reinstall the matching VSIX");
+  }
   const host = vscode.extensions?.getExtension("openai.chatgpt");
   if (!host?.extensionPath) throw new Error("Install the Codex VS Code extension before repairing Decision");
   const requestedDirectory = typeof options.dataDirectory === "function" ? options.dataDirectory() : options.dataDirectory;
@@ -131,7 +136,7 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
       path.join(payload, "hooks", "bin", "windows-x86_64", "decisionctl.exe"), values));
     const codex = path.join(host.extensionPath, "bin", "windows-x86_64", "codex.exe");
     const result = await installNative({ payload, codex, dataDirectory: configured });
-    if (!["ready", "installed"].includes(result.status) ||
+    if (result.version !== version || !["ready", "installed"].includes(result.status) ||
         typeof result.dataDirectory !== "string" || !path.win32.isAbsolute(result.dataDirectory) ||
         /[\r\n\0]/.test(result.dataDirectory) || typeof result.decisionctl !== "string") {
       throw new Error("Decision installation returned incomplete metadata");
@@ -179,7 +184,7 @@ async function ensureIntegratedInstall(vscode, context, options = {}) {
     configured ? convert(configured) : null,
   ]);
   const result = await runInstaller(execute, installer, { payload: linuxPayload, codex, dataDirectory: linuxConfigured });
-  if (!["ready", "installed"].includes(result.status) || typeof result.dataDirectory !== "string" ||
+  if (result.version !== version || !["ready", "installed"].includes(result.status) || typeof result.dataDirectory !== "string" ||
       !linuxPath(result.dataDirectory) || !linuxPath(result.decisionctl)) {
     throw new Error("Decision installation returned incomplete metadata");
   }

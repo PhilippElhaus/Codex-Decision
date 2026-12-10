@@ -7,6 +7,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { wslLocation } = require("./private-paths");
 const { inspectHookTrust } = require("./integrated-install");
+const { syncMcpBinding } = require("./mcp-binding");
 const runFile = promisify(execFile);
 const { version: CONTROL_VERSION, codexDecisionHookVersion: HOOK_VERSION } = require("./package.json");
 const PANEL_VERSION_KEY = "codexDecision.integration.panelControlVersion";
@@ -224,6 +225,7 @@ const SAFE_FAILURES = [
   "Multiple Decision registrations need an explicit selection",
   "Decision is disabled in Codex; enable its existing registration before repair",
   "Installed Decision hook is newer than this VSIX",
+  "Decision control and bundled hook versions differ; reinstall the matching VSIX",
   "This Decision registration needs a local marketplace for integrated updates",
   "Decision requires an available WSL Linux distribution",
   "Decision and Codex must use the same WSL distribution",
@@ -232,9 +234,9 @@ const SAFE_FAILURES = [
   /^Decision installation (?:lock timed out|lock was interrupted|is busy); retry repair$/,
 ];
 
-function activateIntegration(vscode, context, { dataDirectory, ready = Promise.resolve(),
+function activateIntegration(vscode, context, { dataDirectory, ready = Promise.resolve(), checkCompatibleRelease,
   platform = process.platform, localAppData = process.env.LOCALAPPDATA, run = runFile, io = fs,
-  checkTrust = inspectHookTrust, retryDelaysMs = [2000, 5000, 15000] } = {}) {
+  checkTrust = inspectHookTrust, syncMcp = syncMcpBinding, retryDelaysMs = [2000, 5000, 15000] } = {}) {
   if (!vscode.extensions?.getExtension || !context.extensionUri?.fsPath) return null;
   const output = vscode.window.createOutputChannel("Decision Integration");
   const report = (line) => { try { output.appendLine(line); } catch {} };
@@ -247,6 +249,9 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   let reportedFailure = null;
   let awaitingWorkspace = false;
   let panelRestored = false;
+  let hostFilesChanged = false;
+  let reloadOffered = false;
+  const selectedHost = () => vscode.extensions.getExtension("openai.chatgpt");
   const configuration = () => vscode.workspace.getConfiguration("codexDecision");
   function notify(method, message, actions, selected) {
     try {
@@ -273,13 +278,34 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
       clearTimeout(retryTimer);
       retryCount = 0;
     }
-    const task = (async () => {
+    const inspectSelectedHost = async () => {
       let hostVersion = null;
+      let mcpBinding;
+      const host = selectedHost();
+      const hostPath = host?.extensionPath;
+      const selectedVersion = host?.packageJSON?.version;
+      const hostChanged = () => {
+        const current = selectedHost();
+        return current?.extensionPath !== hostPath || current?.packageJSON?.version !== selectedVersion;
+      };
       try {
         const installation = await (typeof ready === "function" ? ready() : ready);
         if (disposed) return;
+        // A Codex update can finish while its old CLI is installing the hook.
+        // Re-run bootstrap against the new host before touching its webview.
+        if (hostChanged()) return { status: "host-changed" };
         if (installation?.status === "installed") report("Bundled Decision hook installed and verified.");
-        const host = vscode.extensions.getExtension("openai.chatgpt");
+        if (installation?.pluginRoot && installation.decisionctl && installation.codex) {
+          try {
+            mcpBinding = await syncMcp(installation);
+            if (mcpBinding === "updated") report("Decision MCP registration updated to the installed runtime.");
+          } catch {
+            mcpBinding = "failed";
+            report("Decision MCP binding could not be verified. Run Decision: Repair Integration to retry.");
+          }
+          if (disposed) return;
+          if (hostChanged()) return { status: "host-changed" };
+        }
         if (/^\d+\.\d+\.\d+$/.test(host?.packageJSON?.version || "")) hostVersion = host.packageJSON.version;
         const result = await runIntegration({
           host,
@@ -293,6 +319,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         if (disposed || result.status === "unsupported-platform") return result;
         const hookTrust = await checkTrust(vscode, installation);
         if (disposed) return;
+        if (hostChanged()) return { status: "host-changed" };
         awaitingWorkspace = hookTrust === "no-workspace";
         const needsReview = hookTrust !== "trusted" && !awaitingWorkspace;
         const trustNotice = hookTrust === "trusted" ? "Decision PostToolUse is trusted and enabled."
@@ -314,21 +341,31 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
             report("Decision patch verification succeeded, but panel recovery failed; run Decision: Show Latest Decision.");
           }
         }
+        const peerReload = hostFilesChanged && !reloadOffered && result.status === "ready";
+        const needsReload = result.changed || peerReload;
+        if (needsReload) reloadOffered = true;
+        hostFilesChanged = false;
         const patchNotice = result.changed ? "The Decision UI patch was repaired. Reload VS Code to activate it."
+          : peerReload ? "The Decision UI patch is verified. Reload VS Code to use the changed Codex files."
           : result.status === "ready" ? "The Decision UI patch is verified." : "The Decision UI patch needs repair.";
-        const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice + " " + trustNotice;
-        if (manual || result.changed || (needsReview && reportedFailure !== message)) {
-          const actions = result.changed ? ["Reload Window"] : result.status !== "ready" ? ["Repair Integration"] : [];
-          notify(needsReview ? "showWarningMessage" : "showInformationMessage", message, actions, (selected) => {
+        const mcpFault = mcpBinding === "failed";
+        const mcpNotice = mcpFault ? " Decision MCP binding could not be verified. Run Decision: Repair Integration to retry." : "";
+        const message = (installation?.status === "installed" ? "Bundled hook installed. " : "") + patchNotice + " " + trustNotice + mcpNotice;
+        if (manual || needsReload || ((needsReview || mcpFault) && reportedFailure !== message)) {
+          const actions = needsReload ? ["Reload Window"] : result.status !== "ready" || mcpFault ? ["Repair Integration"] : [];
+          notify(needsReview || mcpFault ? "showWarningMessage" : "showInformationMessage", message, actions, (selected) => {
             if (selected === "Reload Window") return vscode.commands.executeCommand("workbench.action.reloadWindow");
             if (selected === "Repair Integration") schedule(true);
           });
         }
-        reportedFailure = needsReview ? message : null;
-        return { ...result, status: result.status === "ready" && needsReview ? "hook-review" : result.status,
-          patchStatus: result.status, hookTrust, ...(panelRecoveryFailed ? { panelRecoveryFailed } : {}) };
+        reportedFailure = needsReview || mcpFault ? message : null;
+        const status = result.status === "ready" && needsReview ? "hook-review"
+          : result.status === "ready" && mcpFault ? "mcp-repair" : result.status;
+        return { ...result, status,
+          patchStatus: result.status, hookTrust, ...(mcpBinding ? { mcpBinding } : {}), ...(panelRecoveryFailed ? { panelRecoveryFailed } : {}) };
       } catch (error) {
         if (disposed) return;
+        if (hostChanged()) return { status: "host-changed" };
         const diagnostic = failureMessage(error);
         const message = `${hostVersion ? `Codex ${hostVersion}: ` : ""}${diagnostic}`;
         const recovery = /^unsupported Codex (?:extension version|assets)/.test(diagnostic)
@@ -336,7 +373,13 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           : "";
         report(`Decision integration unavailable: ${message}`);
         if (recovery) report(recovery);
-        if (recovery && !manual) return { status: "hook-only", message };
+        if (recovery && !manual) {
+          if (hostVersion && checkCompatibleRelease) {
+            void Promise.resolve().then(() => !disposed && checkCompatibleRelease(hostVersion))
+              .catch(() => { if (!disposed) report("Decision could not check for a compatible release."); });
+          }
+          return { status: "hook-only", message, ...(mcpBinding ? { mcpBinding } : {}) };
+        }
         if (!manual && error.retryable === true && retryCount < retryDelaysMs.length &&
             configuration().get("autoRepairIntegration", true) !== false) {
           const delay = retryDelaysMs[retryCount++];
@@ -357,6 +400,11 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         }
         return { status: "failed", message };
       }
+    };
+    const task = (async () => {
+      let result;
+      do { result = await inspectSelectedHost(); } while (!disposed && result?.status === "host-changed");
+      return result;
     })();
     inFlight = task;
     try { return await task; }
@@ -372,6 +420,40 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     }, manual ? 0 : 500);
   }
   const recheckWorkspace = () => { if (awaitingWorkspace) schedule(); };
+  // VS Code can reinstall the same host version in place. The extension list
+  // need not change when the installer replaces its files.
+  let watchedRoot;
+  const watchers = [];
+  function watchHostFiles() {
+    const root = selectedHost()?.extensionUri;
+    if (root?.toString() === watchedRoot) return;
+    for (const watcher of watchers.splice(0)) watcher.dispose();
+    watchedRoot = root?.toString();
+    hostFilesChanged = false;
+    reloadOffered = false;
+    if (!root || !vscode.workspace.createFileSystemWatcher || !vscode.RelativePattern) return;
+    try {
+      for (const [parts, pattern] of [
+        [[], "package.json"], [["out"], "extension.js"], [["webview"], "index.html"],
+        [["webview", "assets"], "{*.js,decision-icon.png}"],
+      ]) {
+        const base = parts.length ? vscode.Uri.joinPath(root, ...parts) : root;
+        const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, pattern));
+        watchers.push(watcher);
+        const changed = uri => {
+          if (pattern === "extension.js" || pattern === "index.html" || /\/decision-(?:control\.js|settings\.js|icon\.png)$/.test(uri?.path)) {
+            hostFilesChanged = true;
+          }
+          schedule();
+        };
+        watcher.onDidChange(changed);
+        watcher.onDidCreate(changed);
+        watcher.onDidDelete(changed);
+      }
+    } catch {
+      report("Decision could not watch installed Codex files. Startup and extension changes will still verify integration.");
+    }
+  }
   for (const listener of [
     vscode.workspace.onDidChangeWorkspaceFolders?.(recheckWorkspace),
     vscode.window.onDidChangeActiveTextEditor?.(recheckWorkspace),
@@ -379,13 +461,19 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   context.subscriptions.push(output,
     vscode.commands.registerCommand("codexDecision.checkIntegration", () => inspect(false, true)),
     vscode.commands.registerCommand("codexDecision.repairIntegration", () => inspect(true, true)),
-    vscode.extensions.onDidChange(() => schedule()),
+    vscode.extensions.onDidChange(() => { watchHostFiles(); schedule(); }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("codexDecision") ||
           event.affectsConfiguration("chatgpt.runCodexInWindowsSubsystemForLinux") ||
           event.affectsConfiguration("chatgpt.cliExecutable")) schedule();
     }),
-    { dispose() { disposed = true; clearTimeout(timer); clearTimeout(retryTimer); } });
+    { dispose() {
+      disposed = true;
+      clearTimeout(timer);
+      clearTimeout(retryTimer);
+      for (const watcher of watchers) watcher.dispose();
+    } });
+  watchHostFiles();
   schedule();
   return { inspect };
 }

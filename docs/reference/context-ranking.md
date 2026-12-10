@@ -2,7 +2,7 @@
 
 Decision ranks supplied source blocks or search results against a task. It returns every original block with a relevance score, confidence, and level probabilities. It does not fetch files, run commands, or discard low-ranked evidence.
 
-Run **Decision: Register MCP Tools in Codex** after installing the VSIX. This command runs `codex mcp add` with the bundled native runtime and the selected runtime's data directory. The Codex CLI must be available in that runtime. Registration changes Codex's MCP configuration. Start a new Codex chat to load the tools. Windows and WSL use separate registrations and credentials.
+Run **Decision: Register MCP Tools in Codex** to opt in after installing the VSIX. This command uses the selected host's Codex CLI to register the verified native hook and its data directory. Start a new Codex chat to load the tools. Windows and WSL use separate registrations and credentials.
 
 The `rank_context` MCP tool accepts:
 
@@ -24,9 +24,9 @@ Scores range from 0 to 3: unrelated, background, directly useful, and essential.
 
 Optional `cache_reference` supplies stable shared reference text, up to 16,384 bytes. OpenAI requests mark its boundary explicitly. Other shared evidence follows that boundary. Without this field, OpenAI uses automatic prompt caching. A hit still requires a sufficiently long, identical prefix; Decision does not pad evidence. TypeSafe receives the reference as structured state. See [provider contracts](../architecture/providers.md).
 
-The MCP server can also run directly:
+During integration checks, Decision recognizes a standard registration that points to an older release in the same plugin cache. It updates only the executable path through Codex and verifies the effective registration. Disabled servers, custom commands and project-owned overrides remain under your control. New chats use the refreshed binding.
 
-VS Code commands resolve the verified installed hook before execution. WSL uses its executable plugin cache; it does not execute an unpacked Linux payload whose Windows archive permissions may lack an execute bit. Re-run registration after a Decision update to refresh the version-specific MCP executable path.
+To run the MCP server directly, use the installed hook from the executable plugin cache.
 
 ```bash
 PLUGIN_DATA=/absolute/plugin-data /absolute/decision-hook --mcp

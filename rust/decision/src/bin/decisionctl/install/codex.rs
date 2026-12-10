@@ -91,7 +91,7 @@ pub(super) fn discover(
                 "Decision needs a dedicated local package directory under the user home".into(),
             );
         }
-        if storage::json_file(&source.join(MANIFEST))?["name"] != PLUGIN {
+        if storage::info(&source.join(MANIFEST))?.is_none() {
             return Err("The registered Decision source is not a Decision package".into());
         }
         if item["pluginId"] != id {

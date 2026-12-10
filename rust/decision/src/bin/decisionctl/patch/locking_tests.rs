@@ -90,7 +90,9 @@ fn patch_lock_waits_for_another_process_without_writing_state() {
         "Decision patch is busy; retry later"
     );
     drop(lock);
-    assert!(acquire_with_timeout(&backup, Duration::ZERO).is_ok());
+    // Parallel subprocess tests can briefly inherit the directory descriptor
+    // between fork and exec. Exercise the same bounded wait as a real window.
+    assert!(acquire(&backup).is_ok());
 }
 
 #[test]

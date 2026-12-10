@@ -227,6 +227,7 @@ function extensionFixture(setup, bootstrap, globalState, options = {}) {
       onDidChangeConfiguration: (listener) => { listeners.config = listener; return { dispose() {} }; },
     },
   };
+  options.configureVscode?.(vscode);
   const integration = activateIntegration(vscode, context, { ...setup.options, ready: bootstrap,
     dataDirectory: () => setup.options.dataDirectory, checkTrust: async () => "trusted", ...options });
   return { integration, commands, notifications, log, executed, listeners, settings, vscode,
@@ -575,6 +576,89 @@ test("Codex extension changes repair the new selected installation after the ini
   } finally { extension.dispose(); }
 });
 
+test("a host replaced during bootstrap repeats the same command against the selected host", async () => {
+  const setup = fixture(["unpatched"]);
+  const hosts = [];
+  const extension = extensionFixture(setup, async () => {
+    hosts.push(setup.options.host.extensionPath);
+    if (hosts.length === 1) {
+      setup.options.host = { extensionPath: hosts[0] + "-replacement", packageJSON: { version: "26.1007.21434" } };
+    }
+    return { status: "ready", distro: "Ubuntu" };
+  });
+  try {
+    extension.settings.autoRepairIntegration = false;
+    assert.equal((await extension.commands.get("codexDecision.checkIntegration")()).status, "unpatched");
+    assert.equal(hosts.length, 2);
+    assert.deepEqual(setup.actions(), ["status"]);
+    assert.ok(setup.calls.find(call => call.args[5] === "status").args[9].endsWith("-replacement"));
+  } finally { extension.dispose(); }
+});
+
+test("in-place host file changes reconcile the bundle and dispose old watches", async () => {
+  const setup = fixture(["ready", "ready", "ready", "outdated", "updated", "ready"]);
+  setup.options.host.extensionUri = setup.options.host.extensionPath;
+  const watchers = [];
+  let installs = 0;
+  const extension = extensionFixture(setup, () => { installs += 1; }, undefined, {
+    configureVscode(vscode) {
+      vscode.Uri = { joinPath: (base, ...parts) => path.win32.join(base, ...parts) };
+      vscode.RelativePattern = class { constructor(base, pattern) { Object.assign(this, { base, pattern }); } };
+      vscode.workspace.createFileSystemWatcher = pattern => {
+        const watcher = { pattern, onDidChange(fn) { this.change = fn; }, onDidCreate() {}, onDidDelete() {},
+          dispose() { this.disposed = true; } };
+        watchers.push(watcher);
+        return watcher;
+      };
+    },
+  });
+  try {
+    await extension.integration.inspect(true, false);
+    const hostWatcher = watchers.find(watcher => watcher.pattern.pattern === "extension.js");
+    hostWatcher.change();
+    hostWatcher.change();
+    await waitFor(() => extension.notifications.length === 1);
+    assert.deepEqual(extension.notifications[0].slice(1), ["Reload Window"],
+      "this window must reload a patch another window already repaired");
+    assert.equal(installs, 2);
+    hostWatcher.change();
+    await waitFor(() => setup.actions().length === 3);
+    assert.equal(extension.notifications.length, 1, "offer a reload only once for external changes");
+    hostWatcher.change();
+    await waitFor(() => setup.actions().length === 6);
+    assert.deepEqual(setup.actions(), ["status", "status", "status", "status", "update", "status"]);
+    setup.options.host.extensionUri += "-new";
+    extension.listeners.extensions();
+    assert.ok(hostWatcher.disposed);
+    assert.equal(watchers.filter(watcher => !watcher.disposed).length, 4);
+  } finally { extension.dispose(); }
+  assert.ok(watchers.every(watcher => watcher.disposed));
+});
+
+test("MCP reconciliation uses the verified install and reports failures alongside patch health", async () => {
+  for (const fail of [false, true]) {
+    const setup = fixture(["unpatched", "applied", "ready"]);
+    const install = { status: "ready", distro: "Ubuntu", pluginRoot: "/installed",
+      decisionctl: "/installed/decisionctl", codex: "/codex" };
+    let syncs = 0;
+    const extension = extensionFixture(setup, async () => install, undefined, { syncMcp: async result => {
+      assert.equal(result, install);
+      assert.deepEqual(setup.actions(), []);
+      syncs += 1;
+      if (fail) throw new Error("private diagnostic");
+      return "updated";
+    } });
+    try {
+      const result = await extension.integration.inspect(true, false);
+      assert.equal(syncs, 1);
+      assert.equal(result.mcpBinding, fail ? "failed" : "updated");
+      assert.equal(result.status, fail ? "mcp-repair" : "ready");
+      assert.equal(result.patchStatus, "ready");
+      assert.doesNotMatch(extension.log.join(" "), /private diagnostic/);
+    } finally { extension.dispose(); }
+  }
+});
+
 test("changing Codex's WSL runtime setting reruns installation and selects the new checker", async () => {
   const setup = fixture(["ready"]);
   const nativeBinary = path.win32.join(setup.options.controlRoot, "plugin", "hooks", "bin", "windows-x86_64", "decisionctl.exe");
@@ -688,13 +772,17 @@ test("diagnostics expose bounded errors without child process output or private 
   const error = Object.assign(patchError("unsupported Codex extension version; revalidate the composer patch"),
     { stdout: "synthetic-value", env: { FIXTURE: "synthetic-env" } });
   const setup = fixture([error, error]);
-  const extension = extensionFixture(setup, Promise.resolve());
+  const releases = [];
+  const extension = extensionFixture(setup, Promise.resolve(), undefined, {
+    checkCompatibleRelease: async version => { releases.push(version); },
+  });
   try {
     assert.equal((await extension.integration.inspect(true, false)).status, "hook-only");
     await extension.integration.inspect(true, false);
     assert.equal(extension.notifications.length, 0, "unreviewed UI assets do not interrupt startup");
     assert.doesNotMatch(JSON.stringify(extension.log), /synthetic/);
     assert.deepEqual(setup.actions(), ["status", "status"]);
+    assert.deepEqual(releases, [setup.options.host.packageJSON.version, setup.options.host.packageJSON.version]);
   } finally { extension.dispose(); }
 });
 

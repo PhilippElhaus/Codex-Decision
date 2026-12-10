@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { version } = require("../../vscode-control/package.json");
 const { ensureIntegratedInstall, inspectHookTrust, remoteDataKey } = require("../../vscode-control/integrated-install");
 
 async function fixture(operation) {
@@ -12,7 +13,7 @@ async function fixture(operation) {
   try {
     const manifest = path.join(root, "plugin", ".codex-plugin", "plugin.json");
     await fs.mkdir(path.dirname(manifest), { recursive: true });
-    await fs.writeFile(manifest, "{}");
+    await fs.writeFile(manifest, JSON.stringify({ name: "codex-decision", version }));
     return await operation(root);
   } finally { await fs.rm(root, { recursive: true }); }
 }
@@ -27,7 +28,7 @@ function vscodeStub(root, wsl = true) {
   };
 }
 
-const installed = { status: "ready", dataDirectory: "/home/alex/.codex/plugins/data/codex-decision-personal",
+const installed = { version, status: "ready", dataDirectory: "/home/alex/.codex/plugins/data/codex-decision-personal",
   decisionctl: "/home/alex/.codex/plugins/cache/personal/codex-decision/1.0.0/hooks/bin/linux-x86_64/decisionctl" };
 
 test("trust inspection uses the selected workspace, runtime, registration, and explicit CLI override", async () => {
@@ -135,7 +136,7 @@ test("Windows fresh bootstrap discovers default WSL and stores the matching UNC 
 
 test("native Windows installs without probing WSL even when a distribution is installed", async () => fixture(async (root) => {
   const vscode = vscodeStub(root, false);
-  const native = { status: "installed", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\codex-decision-integrated",
+  const native = { version, status: "installed", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\codex-decision-integrated",
     decisionctl: "C:\\Users\\alex\\.codex\\plugins\\cache\\decisionctl.exe" };
   let input;
   const result = await ensureIntegratedInstall(vscode, { extensionPath: root }, {
@@ -169,7 +170,7 @@ test("native Codex refuses a stale WSL setting before writing either environment
 test("a Windows UI host in a Remote WSL window follows Codex's native runtime selection", async () => fixture(async (root) => {
   const vscode = vscodeStub(root, true);
   vscode.env = { remoteName: "wsl" };
-  const native = { status: "ready", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\decision",
+  const native = { version, status: "ready", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\decision",
     decisionctl: "C:\\Users\\alex\\decisionctl.exe" };
   const result = await ensureIntegratedInstall(vscode, { extensionPath: root }, {
     platform: "win32", run: async () => { throw new Error("must not launch WSL"); },
@@ -185,7 +186,7 @@ test("automatically managed storage follows native and WSL runtime switches with
   const context = { extensionPath: root, globalState: {
     get: (key) => values.get(key), update: async (key, value) => { values.set(key, value); },
   } };
-  const native = { status: "ready", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\decision",
+  const native = { version, status: "ready", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\decision",
     decisionctl: "C:\\Users\\alex\\decisionctl.exe" };
   let directory;
   let wsl = false;
@@ -244,7 +245,7 @@ test("a verified canonical legacy WSL location joins automatic switching after s
     });
     assert.deepEqual([...values.values()], [{ dataDirectory: configured, backend: "wsl" }]);
     assert.deepEqual(vscode.updates, [], "adoption must preserve the existing equivalent UNC alias");
-    const native = { status: "ready", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\decision",
+    const native = { version, status: "ready", dataDirectory: "C:\\Users\\alex\\.codex\\plugins\\data\\decision",
       decisionctl: "C:\\Users\\alex\\decisionctl.exe" };
     const switched = await ensureIntegratedInstall(vscodeStub(root, false), context, {
       platform: "win32", dataDirectory: configured,
@@ -376,3 +377,14 @@ test("source-only test activation does not install a hook", async () => {
     { run: async () => { throw new Error("must not run"); } });
   assert.deepEqual(result, { status: "not-packaged" });
 });
+
+test("a mixed VSIX refuses installation and a stale installer receipt cannot claim readiness", async () => fixture(async root => {
+  const vscode = vscodeStub(root);
+  const options = { platform: "linux", run: async () => ({ stdout: JSON.stringify({ ...installed, version: "0.0.1" }) }) };
+  await assert.rejects(ensureIntegratedInstall(vscode, { extensionPath: root }, options), /incomplete metadata/);
+  const manifest = path.join(root, "plugin", ".codex-plugin", "plugin.json");
+  await fs.writeFile(manifest, JSON.stringify({ name: "codex-decision", version: "0.0.1" }));
+  options.run = async () => assert.fail("a mismatched payload must not start installation");
+  await assert.rejects(ensureIntegratedInstall(vscode, { extensionPath: root }, options), /versions differ/);
+  assert.deepEqual(vscode.updates, []);
+}));

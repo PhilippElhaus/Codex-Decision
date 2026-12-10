@@ -18,7 +18,7 @@ PLUGIN_FILES = (
 CONTROL_FILES = (
     "assistance.js", "assistance-client.js", "delivery-report.js",
     "config-contract.json", "core.js", "activity-cache.js", "extension.js", "icon.png", "package.json",
-    "integration.js", "integrated-install.js", "native-command.js", "updates.js",
+    "integration.js", "integrated-install.js", "mcp-binding.js", "native-command.js", "updates.js",
     "patch-assets/host-bridge.jsfrag", "patch-assets/route-bridge.jsfrag",
     "panel-state.js", "panel.js", "raw-skip-state.js", "session-work.js", "schema.js", "providers.js", "private-paths.js", "private-records.js", "publication-journal.js", "media/decision-panel.svg",
     "webview/decision-control.js", "webview/decision-panel.css", "webview/decision-panel.js",
@@ -69,16 +69,31 @@ def check_pe(data):
 
 
 def check_binaries(archive, prefix):
-    version = json.loads(archive.read(f"{prefix}/.codex-plugin/plugin.json"))["version"].split("+", 1)[0].encode()
+    version = json.loads(archive.read(f"{prefix}/.codex-plugin/plugin.json"))["version"].encode()
     for platform, suffix, check, label in (("windows-x86_64", ".exe", check_pe, "Windows"),
                                             ("linux-x86_64", "", check_elf, "Linux")):
         for binary in ("decision-hook", "decisionctl"):
-            data = archive.read(f"{prefix}/hooks/bin/{platform}/{binary}{suffix}")
+            name = f"{prefix}/hooks/bin/{platform}/{binary}{suffix}"
+            data = archive.read(name)
             check(data)
+            if label == "Linux" and not (archive.getinfo(name).external_attr >> 16) & 0o111:
+                raise ValueError(f"Packaged binary is not executable: {binary}")
             if version not in data:
                 raise ValueError(f"{label} binary version differs from package")
             if binary == "decision-hook" and b"CODEX_DECISION_TEST_ENDPOINT" in data:
                 raise ValueError("Production package contains a verification hook")
+
+
+def check_release_identity(plugin, control, path, suffix):
+    if (plugin["name"] != "codex-decision" or control["publisher"] != "elhaus-labs" or
+            control["name"] != "codex-decision-control"):
+        raise ValueError("Invalid Decision release identity")
+    version = control["version"]
+    if (not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version) or
+            version != plugin["version"] or version != control["codexDecisionHookVersion"]):
+        raise ValueError("Plugin, hook and control versions differ")
+    if Path(path).name != f"codex-decision-{version}.{suffix}":
+        raise ValueError("Archive filename differs from the release version")
 
 
 def verify_plugin(path, root=ROOT):
@@ -88,13 +103,8 @@ def verify_plugin(path, root=ROOT):
         check_bytes(archive, mapping, root)
         manifest = json.loads(archive.read("codex-decision/.codex-plugin/plugin.json"))
         control = json.loads((root / "vscode-control/package.json").read_text())
-        if manifest["name"] != "codex-decision" or manifest["version"].split("+", 1)[0] != control["codexDecisionHookVersion"]:
-            raise ValueError("Plugin and control hook versions differ")
+        check_release_identity(manifest, control, path, "zip")
         check_binaries(archive, "codex-decision")
-        for binary in ("decision-hook", "decisionctl"):
-            name = f"codex-decision/hooks/bin/linux-x86_64/{binary}"
-            if not (archive.getinfo(name).external_attr >> 16) & 0o111:
-                raise ValueError(f"Packaged binary is not executable: {binary}")
 
 
 def verify_control(path, root=ROOT):
@@ -111,8 +121,7 @@ def verify_control(path, root=ROOT):
                 identity.get("Version") != package["version"] or identity.get("Publisher") != package["publisher"]):
             raise ValueError("VSIX identity differs from the control package")
         plugin = json.loads(archive.read("extension/plugin/.codex-plugin/plugin.json"))
-        if plugin["version"].split("+", 1)[0] != package["codexDecisionHookVersion"]:
-            raise ValueError("Bundled hook and integrated control versions differ")
+        check_release_identity(plugin, package, path, "vsix")
         check_binaries(archive, "extension/plugin")
 
 

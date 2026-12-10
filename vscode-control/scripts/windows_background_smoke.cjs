@@ -134,6 +134,15 @@ async function main() {
     result.checks.push("packaged panel readers load native snapshots and hook activity without a desktop window");
 
     const assistance = require(path.join(control, "assistance-client.js"));
+    const { syncMcpBinding } = require(path.join(control, "mcp-binding.js"));
+    const binding = { ...first, codex, backend: "native" };
+    assert.equal(await syncMcpBinding(binding), "unregistered");
+    const previouslyRegistered = path.join(path.dirname(first.pluginRoot), "0.0.1", "hooks/bin/windows-x86_64/decision-hook.exe");
+    await run(codex, ["mcp", "add", "codex-decision", "--env", `PLUGIN_DATA=${first.dataDirectory}`,
+      "--", previouslyRegistered, "--mcp"], { windowsHide: true });
+    assert.equal(await syncMcpBinding(binding), "updated");
+    assert.equal(await syncMcpBinding(binding), "current");
+    result.checks.push("the Codex app-server moves an existing MCP registration to the installed hook and leaves a fresh install opted out");
     const nativeRuntime = { command: path.join(first.pluginRoot, "hooks/bin/windows-x86_64/decision-hook.exe"), args: [],
       env: { ...process.env, PLUGIN_DATA: first.dataDirectory } };
     const handshake = await assistance.runProcess(nativeRuntime.command, ["--mcp"], { env: nativeRuntime.env,

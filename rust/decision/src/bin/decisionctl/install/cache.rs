@@ -7,6 +7,10 @@ const INVALID: &str =
 const CHANGED: &str =
     "An active Decision cache changed during installation; its rollback was retained";
 
+#[path = "recovery.rs"]
+mod recovery;
+pub(super) use recovery::{clear_pending, mark_pending, recover};
+
 #[derive(Default)]
 struct Budget {
     entries: usize,
@@ -19,10 +23,17 @@ struct Tree {
     files: BTreeMap<PathBuf, Metadata>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Version {
     directories: BTreeMap<PathBuf, u32>,
-    files: BTreeMap<PathBuf, (Vec<u8>, u32)>,
+    files: BTreeMap<PathBuf, ([u8; 32], u32)>,
+}
+
+// Each receipt keeps its own directory and mode index. Identical immutable
+// bytes share one verified object across releases and retained thread paths.
+fn object_path(rollbacks: &Path, digest: &[u8; 32]) -> PathBuf {
+    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    rollbacks.join("objects").join(&key[..2]).join(&key[2..])
 }
 
 fn private_name(name: &OsStr) -> bool {
@@ -111,24 +122,26 @@ fn read(path: &Path, expected: &Metadata, limit: u64) -> Result<Vec<u8>, String>
     Ok(data)
 }
 
-pub(super) fn snapshot(root: &Path) -> Result<BTreeMap<String, Version>, String> {
-    let mut snapshots = BTreeMap::new();
-    if storage::info(root)?.is_none() {
-        return Ok(snapshots);
-    }
-    let mut budget = Budget::default();
+fn inventories(root: &Path) -> Result<BTreeMap<String, Tree>, String> {
     let mut inventories = BTreeMap::new();
+    if storage::info(root)?.is_none() {
+        return Ok(inventories);
+    }
+    let mut total_entries = 0;
     for entry in fs::read_dir(root).map_err(|_| INVALID)? {
-        if inventories.len() >= 32 {
-            return Err(INVALID.into());
-        }
         let version = entry
             .map_err(|_| INVALID)?
             .file_name()
             .into_string()
             .map_err(|_| INVALID)?;
         parse_version(&version)?;
-        inventories.insert(version.clone(), tree(&root.join(version), &mut budget)?);
+        let mut budget = Budget::default();
+        let inventory = tree(&root.join(&version), &mut budget)?;
+        total_entries += budget.entries;
+        if total_entries > 131_072 {
+            return Err(INVALID.into());
+        }
+        inventories.insert(version, inventory);
     }
     // Validate ownership of every version before reading any cached binary.
     for (version, inventory) in &inventories {
@@ -139,72 +152,83 @@ pub(super) fn snapshot(root: &Path) -> Result<BTreeMap<String, Version>, String>
             return Err(INVALID.into());
         }
     }
+    Ok(inventories)
+}
+
+pub(super) fn snapshot(
+    cache: &Path,
+    root: &Path,
+    source: &Path,
+) -> Result<(BTreeMap<String, Version>, Option<PathBuf>), String> {
+    let inventories = inventories(cache)?;
+    let mut snapshots = BTreeMap::new();
+    if inventories.is_empty() {
+        return Ok((snapshots, None));
+    }
+    let receipt = root.join(uuid::Uuid::new_v4().to_string());
     for (version, inventory) in inventories {
         let mut saved = Version {
             directories: inventory.directories,
             ..Version::default()
         };
-        let path = root.join(&version);
-        for (relative, info) in inventory.files {
-            let data = read(&path.join(&relative), &info, FILE_LIMIT)?;
-            saved.files.insert(relative, (data, storage::mode(&info)));
+        for (path, info) in inventory.files {
+            let data = read(&cache.join(&version).join(&path), &info, FILE_LIMIT)?;
+            let digest: [u8; 32] = Sha256::digest(&data).into();
+            let object = object_path(root, &digest);
+            if storage::info(&object)?.is_some() {
+                if storage::read(&object, FILE_LIMIT)? != data {
+                    return Err(CHANGED.into());
+                }
+            } else if let Err(error) = storage::write(&object, &data, 0o600, false) {
+                // Distinct CODEX_HOME instances can share this account's object store.
+                if storage::info(&object)?.is_none() || storage::read(&object, FILE_LIMIT)? != data
+                {
+                    return Err(error);
+                }
+            }
+            saved.files.insert(path, (digest, storage::mode(&info)));
         }
         snapshots.insert(version, saved);
     }
-    Ok(snapshots)
-}
-
-pub(super) fn save(
-    cache: &Path,
-    snapshots: &BTreeMap<String, Version>,
-    root: &Path,
-    source: &Path,
-) -> Result<Option<PathBuf>, String> {
-    if snapshots.is_empty() {
-        return Ok(None);
+    let metadata =
+        serde_json::to_vec(&json!({"format": "sha256", "cacheRoot": cache, "versions": snapshots}))
+            .map_err(|_| INVALID)?;
+    if metadata.len() as u64 > FILE_LIMIT {
+        return Err(INVALID.into());
     }
-    let root = root.join(uuid::Uuid::new_v4().to_string());
-    let mut versions = serde_json::Map::new();
-    for (version, saved) in snapshots {
-        for (path, (data, _)) in &saved.files {
-            storage::write(
-                &root.join("cache").join(version).join(path),
-                data,
-                0o600,
-                true,
-            )?;
-        }
-        let modes: BTreeMap<_, _> = saved
-            .files
-            .iter()
-            .map(|(path, (_, mode))| (path, mode))
-            .collect();
-        versions.insert(
-            version.clone(),
-            json!({"modes": modes, "directories": saved.directories}),
-        );
-    }
-    let metadata = json!({"cacheRoot": cache, "versions": versions});
+    storage::write(&receipt.join("cache-state.json"), &metadata, 0o600, true)?;
     storage::write(
-        &root.join("cache-state.json"),
-        metadata.to_string().as_bytes(),
-        0o600,
-        true,
-    )?;
-    storage::write(
-        &root.join("source.json"),
+        &receipt.join("source.json"),
         json!({"source": source}).to_string().as_bytes(),
         0o600,
         true,
     )?;
-    Ok(Some(root))
+    Ok((snapshots, Some(receipt)))
 }
 
 pub(super) fn restore(
     cache: &Path,
     snapshots: &BTreeMap<String, Version>,
+    backup: Option<&Path>,
     installed: Option<&str>,
 ) -> Result<(), String> {
+    let Some(backup) = backup else {
+        return if snapshots.is_empty() {
+            Ok(())
+        } else {
+            Err(INVALID.into())
+        };
+    };
+    let receipt_id = backup.file_name().and_then(OsStr::to_str).ok_or(INVALID)?;
+    let stage = cache.with_file_name(format!(".decision-restore-{receipt_id}"));
+    // The receipt owns this unique staging file on the cache filesystem.
+    // An interrupted write never appears inside a retained plugin version.
+    if let Some(info) = storage::info(&stage)? {
+        if !info.is_file() {
+            return Err(CHANGED.into());
+        }
+        fs::remove_file(&stage).map_err(|_| CHANGED)?;
+    }
     let managed: HashSet<PathBuf> = FILES.iter().map(PathBuf::from).collect();
     let managed_directories: HashSet<_> = managed
         .iter()
@@ -216,10 +240,21 @@ pub(super) fn restore(
         let keep_directory = |path: &Path| !fresh || !managed_directories.contains(path);
         let root = cache.join(version);
         let present = tree(&root, &mut Budget::default())?;
+        let created = recovery::missing_directories(
+            backup,
+            version,
+            saved
+                .directories
+                .keys()
+                .filter(|path| keep_directory(path) && !present.directories.contains_key(*path))
+                .cloned(),
+            saved,
+        )?;
         for (relative, mode) in &present.directories {
             if keep_directory(relative)
                 && (!fresh || saved.directories.contains_key(relative))
                 && saved.directories.get(relative) != Some(mode)
+                && !(created.contains(relative) && *mode == 0o700)
             {
                 return Err(CHANGED.into());
             }
@@ -228,38 +263,47 @@ pub(super) fn restore(
             if !keep_file(relative) || fresh && !saved.files.contains_key(relative) {
                 continue;
             }
-            let (data, mode) = saved.files.get(relative).ok_or(CHANGED)?;
+            let (digest, mode) = saved.files.get(relative).ok_or(CHANGED)?;
             if storage::mode(info) != *mode
-                || &read(&root.join(relative), info, FILE_LIMIT)? != data
+                || <[u8; 32]>::from(Sha256::digest(read(
+                    &root.join(relative),
+                    info,
+                    FILE_LIMIT,
+                )?)) != *digest
             {
                 return Err(CHANGED.into());
             }
         }
-        let mut created = Vec::new();
-        for (relative, mode) in &saved.directories {
+        for relative in saved.directories.keys() {
             if !keep_directory(relative) || present.directories.contains_key(relative) {
                 continue;
             }
             let path = root.join(relative);
             storage::mkdir(&path)?;
-            created.push((path, *mode));
         }
-        for (relative, (data, mode)) in &saved.files {
+        for (relative, (digest, mode)) in &saved.files {
             if !keep_file(relative) || present.files.contains_key(relative) {
                 continue;
             }
             let path = root.join(relative);
-            if let Err(error) = storage::write(&path, data, *mode, false) {
+            let backup_file = object_path(backup.parent().ok_or(CHANGED)?, digest);
+            let data = storage::read(&backup_file, FILE_LIMIT)?;
+            if <[u8; 32]>::from(Sha256::digest(&data)) != *digest {
+                return Err(CHANGED.into());
+            }
+            if let Err(error) = storage::write_staged(&path, &data, *mode, false, &stage) {
                 let Some(info) = storage::info(&path)? else {
                     return Err(error);
                 };
-                if storage::mode(&info) != *mode || &read(&path, &info, FILE_LIMIT)? != data {
+                if storage::mode(&info) != *mode || read(&path, &info, FILE_LIMIT)? != data {
                     return Err(CHANGED.into());
                 }
             }
         }
-        for (path, mode) in created.into_iter().rev() {
-            storage::set_mode(&path, mode)?;
+        for (path, mode) in saved.directories.iter().rev() {
+            if created.contains(path) && present.directories.get(path) != Some(mode) {
+                storage::set_mode(&root.join(path), *mode)?;
+            }
         }
     }
     Ok(())

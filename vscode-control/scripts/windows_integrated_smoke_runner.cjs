@@ -212,6 +212,18 @@ exports.run = async () => {
     result.checks.push("repeated activation checks are idempotent and preserve host, rollback, and bundled binary bytes and timestamps");
     await checkpoint();
     if (result.phase === "first") {
+      const fixture = path.resolve(root, "../..");
+      const owner = JSON.parse(await fs.readFile(path.join(fixture, "owner.json"), "utf8"));
+      assert.equal(owner.runId, result.runId);
+      assert.equal(path.relative(path.join(fixture, "extensions"), host.extensionPath), path.basename(host.extensionPath));
+      const index = path.join(host.extensionPath, "webview", "index.html");
+      const patchedIndex = await fs.readFile(index);
+      const originalIndex = await fs.readFile(path.join(path.dirname(backupManifest), "webview", "index.html"));
+      assert.ok(!originalIndex.equals(patchedIndex));
+      await fs.writeFile(index, originalIndex);
+      await until(() => fsSync.readFileSync(index).equals(patchedIndex), "automatic repair after in-place reinstall", 60_000);
+      result.checks.push("a same-version reinstall of the copied Codex index triggers automatic repair without a command or reload");
+      await checkpoint();
       await assert.rejects(fs.access(path.join(installation.dataDirectory, ".env")), { code: "ENOENT" });
     } else {
       assert.equal(await core.readApiKey(installation.dataDirectory, "custom"), "synthetic private password");

@@ -578,8 +578,9 @@ function activate(context) {
   // Keep the panel available during installation and retry a failed bootstrap
   // after configuration repair instead of caching a rejected startup promise.
   const ready = () => ensureIntegratedInstall(vscode, context, { dataDirectory: configuredDirectory });
-  activateIntegration(vscode, context, { dataDirectory: configuredDirectory, ready });
-  activateUpdates(vscode, context);
+  const updates = activateUpdates(vscode, context);
+  activateIntegration(vscode, context, { dataDirectory: configuredDirectory, ready,
+    checkCompatibleRelease: (hostVersion) => updates?.check({ hostVersion }) });
   activateAssistance(vscode, context, { dataDirectory, ready,
     sessionDirectory: () => active?.state.sessionId ? active.activeDirectory() : null,
     sessionId: () => active?.state.sessionId || null });

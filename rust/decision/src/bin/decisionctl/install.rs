@@ -39,6 +39,7 @@ struct Package {
 struct SourceChange {
     name: &'static str,
     previous: Option<Vec<u8>>,
+    mode: u32,
 }
 
 impl Package {
@@ -81,11 +82,17 @@ impl Package {
             if bytes.as_ref() != Some(expected)
                 || cfg!(unix)
                     && name.starts_with("hooks/bin/")
-                    && info.is_some_and(|info| storage::mode(&info) & 0o111 == 0)
+                    && info
+                        .as_ref()
+                        .is_some_and(|info| storage::mode(info) & 0o111 == 0)
             {
                 changes.push(SourceChange {
                     name,
                     previous: bytes,
+                    mode: info
+                        .as_ref()
+                        .map(storage::mode)
+                        .unwrap_or_else(|| package_mode(name)),
                 });
             }
         }
@@ -148,7 +155,7 @@ fn package_mode(name: &str) -> u32 {
     }
 }
 
-fn validate_source(source: &Path) -> Result<(), String> {
+fn validate_source(source: &Path, version: &str) -> Result<(), String> {
     storage::off_workspace(source)?;
     if storage::info(source)?.is_some_and(|info| !info.is_dir()) {
         return Err("Invalid Decision package destination".into());
@@ -156,6 +163,19 @@ fn validate_source(source: &Path) -> Result<(), String> {
     for ancestor in source.ancestors() {
         if fs::symlink_metadata(ancestor.join(".git")).is_ok() {
             return Err("Decision cannot overwrite a development repository".into());
+        }
+    }
+    let path = source.join(MANIFEST);
+    if storage::info(&path)?.is_some() {
+        let manifest = storage::json_file(&path)?;
+        if manifest["name"] != PLUGIN {
+            return Err("The registered Decision source is not a Decision package".into());
+        }
+        let source_version = manifest["version"]
+            .as_str()
+            .ok_or("Invalid Decision package version")?;
+        if parse_version(source_version)? > parse_version(version)? {
+            return Err("Installed Decision hook is newer than this VSIX".into());
         }
     }
     Ok(())
@@ -169,7 +189,7 @@ fn update_source(
 ) -> Result<Option<PathBuf>, String> {
     let mut rollback = None;
     // Save the previous images before publishing the first new image.
-    for SourceChange { name, previous } in &changed {
+    for SourceChange { name, previous, .. } in &changed {
         if let Some(bytes) = previous {
             let root = rollback
                 .get_or_insert_with(|| rollback_root.join(uuid::Uuid::new_v4().to_string()));
@@ -184,13 +204,30 @@ fn update_source(
             true,
         )?;
     }
-    for SourceChange { name, .. } in changed {
-        storage::write(
+    for (index, SourceChange { name, .. }) in changed.iter().enumerate() {
+        if let Err(error) = storage::write(
             &source.join(name),
-            &package.bytes[name],
+            &package.bytes[*name],
             package_mode(name),
             true,
-        )?;
+        ) {
+            for entry in changed[..index].iter().rev() {
+                let path = source.join(entry.name);
+                if storage::read(&path, FILE_LIMIT)? != package.bytes[entry.name] {
+                    return Err(
+                        "The Decision source changed during repair; its rollback was retained"
+                            .into(),
+                    );
+                }
+                if let Some(previous) = &entry.previous {
+                    storage::write(&path, previous, entry.mode, true)?;
+                } else {
+                    fs::remove_file(storage::safe(&path)?)
+                        .map_err(|_| "Decision source rollback failed")?;
+                }
+            }
+            return Err(error);
+        }
     }
     Ok(rollback)
 }
@@ -200,6 +237,7 @@ fn install(
     home: &Path,
     codex_home: &Path,
     configured: Option<&Path>,
+    expected_version: &str,
     mut run: impl FnMut(&[&OsStr]) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let home = storage::safe(home)?;
@@ -210,6 +248,11 @@ fn install(
     let state = home.join(".local/state/codex-decision");
     storage::secure_directory(&state, true)?;
     let package = Package::load(payload)?;
+    if package.version != expected_version {
+        return Err(
+            "Decision control and bundled hook versions differ; reinstall the matching VSIX".into(),
+        );
+    }
     let selection = codex::discover(&mut run, &home, &codex_home, &package.version)?;
     let data = storage::safe(
         &codex_home
@@ -222,7 +265,7 @@ fn install(
         }
     }
     storage::secure_directory(&data, true)?;
-    validate_source(&selection.source)?;
+    validate_source(&selection.source, &package.version)?;
     let cache_root = codex_home
         .join("plugins/cache")
         .join(&selection.marketplace)
@@ -237,14 +280,30 @@ fn install(
     let mut result = json!({"pluginId": selection.id, "version": package.version, "pluginRoot": installed,
         "dataDirectory": data, "decisionctl": decisionctl, "marketplacePath": selection.marketplace_path,
         "status": "ready", "rollback": null, "cacheRollback": null});
+    let rollback_root = state.join("integrated-rollbacks");
+    let pending = codex_home
+        .join("plugins")
+        .join(format!(".decision-{}-pending.json", selection.marketplace));
+    cache::recover(&pending, &rollback_root, &cache_root, &package.version)?;
     let changed = package.changes(&selection.source)?;
-    if selection.current && changed.is_empty() && package.changes(&installed)?.is_empty() {
+    if selection.current && package.changes(&installed)?.is_empty() {
+        if !changed.is_empty() {
+            result["rollback"] = json!(update_source(
+                &package,
+                &selection.source,
+                changed,
+                &rollback_root
+            )?);
+            result["status"] = json!("installed");
+        }
         return Ok(result);
     }
-    let snapshots = cache::snapshot(&cache_root)?;
-    let rollback_root = state.join("integrated-rollbacks");
-    let cache_rollback = cache::save(&cache_root, &snapshots, &rollback_root, &selection.source)?;
+    let (snapshots, cache_rollback) =
+        cache::snapshot(&cache_root, &rollback_root, &selection.source)?;
     let rollback = update_source(&package, &selection.source, changed, &rollback_root)?;
+    if let Some(backup) = &cache_rollback {
+        cache::mark_pending(&pending, backup, &package.version)?;
+    }
     let verified: Result<(), String> = (|| {
         selection.register(&mut run)?;
         if !package.changes(&installed)?.is_empty() {
@@ -255,9 +314,13 @@ fn install(
     cache::restore(
         &cache_root,
         &snapshots,
+        cache_rollback.as_deref(),
         verified.is_ok().then_some(package.version.as_str()),
     )?;
     verified?;
+    if cache_rollback.is_some() {
+        cache::clear_pending(&pending)?;
+    }
     result["status"] = json!("installed");
     result["cacheRollback"] = json!(cache_rollback);
     result["rollback"] = json!(rollback.or(cache_rollback));
@@ -289,9 +352,14 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
         let codex_home = storage::safe(&codex_home)?;
         let binary = storage::safe(Path::new(binary))?;
-        install(Path::new(payload), &home, &codex_home, configured, |args| {
-            codex::run(&binary, &codex_home, args)
-        })
+        install(
+            Path::new(payload),
+            &home,
+            &codex_home,
+            configured,
+            env!("CARGO_PKG_VERSION"),
+            |args| codex::run(&binary, &codex_home, args),
+        )
     })();
     match result {
         Ok(result) => {

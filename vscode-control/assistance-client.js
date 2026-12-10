@@ -61,11 +61,12 @@ async function runtime(controlRoot, dataDirectory, { platform = process.platform
   const details = await io.lstat(binary);
   if (!details.isFile() || details.isSymbolicLink()) throw new Error("Decision assistance runtime is missing or linked");
   if (!location) return { command: binary, args: [], env: { ...process.env, PLUGIN_DATA: dataDirectory },
-    codexCommand: platform === "win32" ? "codex.exe" : "codex", codexPrefix: [], binary, dataDirectory };
+    codexCommand: installation?.codex || (platform === "win32" ? "codex.exe" : "codex"),
+    codexPrefix: [], binary, dataDirectory };
   const converted = linuxBinary || (await run("wsl.exe", ["-d", location.distro, "-e", "wslpath", "-u", binary], { timeout: 10_000 })).trim();
   if (!converted.startsWith("/") || /[\r\n\0]/.test(converted) || path.posix.normalize(converted) !== converted) throw new Error("Decision WSL runtime path is invalid");
   return { command: "wsl.exe", args: ["-d", location.distro, "-e", "env", `PLUGIN_DATA=${location.filename}`, converted],
-    env: process.env, codexCommand: "wsl.exe", codexPrefix: ["-d", location.distro, "-e", "codex"],
+    env: process.env, codexCommand: "wsl.exe", codexPrefix: ["-d", location.distro, "-e", installation?.codex || "codex"],
     binary: converted, dataDirectory: location.filename };
 }
 

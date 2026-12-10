@@ -48,7 +48,8 @@ pub fn check_versions(root: &Path) -> Result<(), String> {
     let control_version = control["codexDecisionHookVersion"]
         .as_str()
         .ok_or("missing control hook version")?;
-    if plugin.split('+').next() != Some(hook)
+    if plugin != hook
+        || control["version"].as_str() != Some(hook)
         || control_version != hook
         || hook != env!("CARGO_PKG_VERSION")
     {

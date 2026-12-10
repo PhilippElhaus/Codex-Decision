@@ -125,7 +125,22 @@ pub(super) fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
 }
 
 pub(super) fn write(path: &Path, data: &[u8], mode: u32, replace: bool) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or("Invalid Decision package destination")?;
+    let temp = parent.join(format!(".decision-install-{}", uuid::Uuid::new_v4()));
+    write_staged(path, data, mode, replace, &temp)
+}
+
+pub(super) fn write_staged(
+    path: &Path,
+    data: &[u8],
+    mode: u32,
+    replace: bool,
+    temp: &Path,
+) -> Result<(), String> {
     safe(path)?;
+    safe(temp)?;
     let parent = path
         .parent()
         .ok_or("Invalid Decision package destination")?;
@@ -133,7 +148,6 @@ pub(super) fn write(path: &Path, data: &[u8], mode: u32, replace: bool) -> Resul
     if info(path)?.is_some_and(|info| !info.is_file()) {
         return Err("Invalid Decision package destination".into());
     }
-    let temp = parent.join(format!(".decision-install-{}", uuid::Uuid::new_v4()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -142,27 +156,27 @@ pub(super) fn write(path: &Path, data: &[u8], mode: u32, replace: bool) -> Resul
         options.mode(0o600);
     }
     let mut file = options
-        .open(&temp)
+        .open(temp)
         .map_err(|_| "Decision installation staging failed")?;
     let result = (|| -> Result<(), String> {
         file.write_all(data)
             .map_err(|_| "Decision installation write failed")?;
-        set_mode(&temp, mode)?;
+        set_mode(temp, mode)?;
         file.sync_all()
             .map_err(|_| "Decision installation sync failed")?;
         drop(file);
         safe(path)?;
         if replace {
-            fs::rename(&temp, path)
+            fs::rename(temp, path)
         } else {
             // Publish a complete file exclusively. Preserve an entry a concurrent
             // Codex process may have recreated after the cache was inspected.
-            fs::hard_link(&temp, path)
+            fs::hard_link(temp, path)
         }
         .map_err(|_| "Decision installation publish failed".into())
     })();
-    if info(&temp)?.is_some() {
-        fs::remove_file(&temp).map_err(|_| "Decision installation staging cleanup failed")?;
+    if info(temp)?.is_some() {
+        fs::remove_file(temp).map_err(|_| "Decision installation staging cleanup failed")?;
     }
     result
 }

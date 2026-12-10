@@ -69,8 +69,8 @@ class PackageTests(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT / source).read_bytes())
             package = json.loads((root / "vscode-control/package.json").read_text())
-            def archive(with_plugin=True, identity_id=None):
-                output_path = root / "integrated.vsix"
+            def archive(with_plugin=True, identity_id=None, filename=None, executable=True):
+                output_path = root / (filename or f"codex-decision-{package['version']}.vsix")
                 with zipfile.ZipFile(output_path, "w") as output:
                     for name in CONTROL_FILES:
                         output.write(root / "vscode-control" / name, "extension/" + name)
@@ -78,17 +78,32 @@ class PackageTests(unittest.TestCase):
                         output.write(root / "vscode-control" / source, "extension/" + target)
                     if with_plugin:
                         for name in PLUGIN_FILES:
-                            output.write(root / name, "extension/plugin/" + name)
+                            info = zipfile.ZipInfo("extension/plugin/" + name)
+                            if name.startswith("hooks/bin/linux-"):
+                                info.external_attr = (0o100755 if executable else 0o100644) << 16
+                            output.writestr(info, (root / name).read_bytes())
                     output.writestr("[Content_Types].xml", "<Types/>")
                     output.writestr("extension.vsixmanifest", '<Package><Identity Id="' +
                                     (identity_id or package["name"]) + '" Version="' + package["version"] +
                                     '" Publisher="' + package["publisher"] + '"/></Package>')
                 return output_path
             verify_control(archive(), root)
+            with self.assertRaisesRegex(ValueError, "not executable"):
+                verify_control(archive(executable=False), root)
+            with self.assertRaisesRegex(ValueError, "Archive filename"):
+                verify_control(archive(filename="codex-decision-0.0.0.vsix"), root)
             with self.assertRaisesRegex(ValueError, "identity differs"):
                 verify_control(archive(identity_id="another-extension"), root)
             with self.assertRaisesRegex(ValueError, "allowlist"):
                 verify_control(archive(with_plugin=False), root)
+            control = root / "vscode-control/package.json"
+            original = control.read_bytes()
+            package["version"] = "0.0.0"
+            control.write_text(json.dumps(package))
+            with self.assertRaisesRegex(ValueError, "versions differ"):
+                verify_control(archive(), root)
+            control.write_bytes(original)
+            package = json.loads(original)
             manifest = root / ".codex-plugin/plugin.json"
             value = json.loads(manifest.read_text())
             value["version"] = "0.0.0"
@@ -108,7 +123,8 @@ class PackageTests(unittest.TestCase):
             control.write_bytes((ROOT / "vscode-control/package.json").read_bytes())
 
             def archive(extra=False, changed=False):
-                path = root / "fixture.zip"
+                version = json.loads(control.read_text())["version"]
+                path = root / f"codex-decision-{version}.zip"
                 with zipfile.ZipFile(path, "w") as output:
                     for name in PLUGIN_FILES:
                         data = (root / name).read_bytes()

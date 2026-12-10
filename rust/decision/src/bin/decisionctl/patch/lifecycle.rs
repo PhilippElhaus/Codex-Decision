@@ -23,7 +23,12 @@ pub(super) fn manifest(backup: &Path, spec: &Spec) -> Result<Value, String> {
     Ok(value)
 }
 
-pub(super) fn validate_patched(root: &Path, metadata: &Value, spec: &Spec) -> Result<(), String> {
+pub(super) fn validate_patched(
+    root: &Path,
+    metadata: &Value,
+    spec: &Spec,
+    allow_reinstalled: bool,
+) -> Result<(), String> {
     for (path, expected) in metadata["patched"].as_object().unwrap() {
         if ![
             HOST,
@@ -35,7 +40,26 @@ pub(super) fn validate_patched(root: &Path, metadata: &Value, spec: &Spec) -> Re
             ICON,
         ]
         .contains(&path.as_str())
-            || hash(&exact(root, path)?) != expected.as_str().ok_or("invalid patched digest")?
+        {
+            return Err(format!("patched file changed: {path}"));
+        }
+        let expected = expected.as_str().ok_or("invalid patched digest")?;
+        // A host reinstall may replace reviewed upstream files or remove our
+        // added assets. An unrecognized file or link still stops the repair.
+        let target = root.join(path);
+        locking::reject_links(&target)?;
+        if allow_reinstalled
+            && [CONTROL, SETTINGS, ICON].contains(&path.as_str())
+            && !target.try_exists().map_err(|error| error.to_string())?
+        {
+            continue;
+        }
+        let actual = hash(&exact(root, path)?);
+        if actual != expected
+            && !(allow_reinstalled
+                && [HOST, INDEX, IMAGE, ROUTE]
+                    .iter()
+                    .any(|logical| spec.physical(logical) == path && spec.hash(logical) == actual))
         {
             return Err(format!("patched file changed: {path}"));
         }
@@ -111,6 +135,24 @@ fn rollback(root: &Path, original: &BTreeMap<&'static str, Vec<u8>>, assets: &[&
     }
 }
 
+// Older manifests backed up only the host and index. Before modifying an
+// additional asset, save its already-verified original in the same rollback.
+fn save_missing_originals(
+    backup: &Path,
+    spec: &Spec,
+    original: &BTreeMap<&'static str, Vec<u8>>,
+) -> Result<(), String> {
+    for (path, bytes) in original {
+        let target = backup.join(spec.physical(path));
+        locking::reject_links(&target)?;
+        if !target.is_file() {
+            fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
+            write_exact(&target, bytes)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn apply(
     repo: &Path,
     root: &Path,
@@ -132,12 +174,8 @@ pub(super) fn apply(
     let files = changed(repo, &original, spec, bridges)?;
     if !exists {
         fs::create_dir(backup).map_err(|error| error.to_string())?;
-        for (path, bytes) in &original {
-            let target = backup.join(spec.physical(path));
-            fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
-            fs::write(target, bytes).map_err(|error| error.to_string())?;
-        }
     }
+    save_missing_originals(backup, spec, &original)?;
     let patched: BTreeMap<&str, String> = files
         .iter()
         .map(|(path, bytes)| (*path, hash(bytes)))
@@ -171,7 +209,7 @@ pub(super) fn update(
     bridges: &bridge::Bridges,
 ) -> Result<(), String> {
     let mut metadata = manifest(backup, spec)?;
-    validate_patched(root, &metadata, spec)?;
+    validate_patched(root, &metadata, spec, true)?;
     validate_originals(backup, spec)?;
     let old_manifest = exact(backup, "manifest.json")?;
     let original = saved_originals(root, backup, spec)?;
@@ -185,20 +223,14 @@ pub(super) fn update(
     }
     let new_assets: Vec<&str> = [CONTROL, SETTINGS, ICON]
         .into_iter()
-        .filter(|asset| metadata["patched"].get(*asset).is_none())
+        .filter(|asset| !root.join(asset).exists())
         .collect();
     let previous: BTreeMap<&str, Vec<u8>> = files
         .keys()
-        .filter(|path| metadata["patched"].get(**path).is_some())
+        .filter(|path| root.join(path).exists())
         .map(|path| exact(root, path).map(|bytes| (*path, bytes)))
         .collect::<Result<_, _>>()?;
-    for path in [IMAGE, ROUTE] {
-        if !backup.join(spec.physical(path)).is_file() {
-            let target = backup.join(spec.physical(path));
-            fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
-            fs::write(target, &original[path]).map_err(|error| error.to_string())?;
-        }
-    }
+    save_missing_originals(backup, spec, &original)?;
     for (path, bytes) in &files {
         metadata["patched"][*path] = json!(hash(bytes));
     }
@@ -223,7 +255,7 @@ pub(super) fn update(
 
 pub(super) fn restore(root: &Path, backup: &Path, spec: &Spec) -> Result<(), String> {
     let metadata = manifest(backup, spec)?;
-    validate_patched(root, &metadata, spec)?;
+    validate_patched(root, &metadata, spec, false)?;
     validate_originals(backup, spec)?;
     for path in [HOST, INDEX, IMAGE, ROUTE] {
         if backup.join(spec.physical(path)).is_file() {
