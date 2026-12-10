@@ -840,6 +840,56 @@ test("the installed marketplace reaches the patcher as a literal scoped environm
   }
 });
 
+test("a superseded running control quietly defers to the installed version and offers reload on manual checks", async () => {
+  const setup = fixture([]);
+  const releases = [];
+  const state = panelMigrationState();
+  const installed = "1000.0.0";
+  const extension = extensionFixture(setup, async () => { throw new Error("Installed Decision hook is newer than this VSIX"); },
+    state, { installedControlVersion: async () => installed, checkCompatibleRelease: version => releases.push(version) });
+  try {
+    await waitFor(() => extension.log.some(line => line.includes(`Decision ${installed} is installed`)));
+    assert.deepEqual(extension.notifications, []);
+    assert.deepEqual(extension.executed, []);
+    extension.vscode.window.showInformationMessage = async (...args) => { extension.notifications.push(args); return "Reload Window"; };
+    for (const command of ["checkIntegration", "repairIntegration"]) {
+      const result = await extension.commands.get(`codexDecision.${command}`)();
+      assert.equal(result.status, "reload-needed");
+      assert.match(result.message, /Reload this window/);
+      assert.deepEqual(extension.notifications.at(-1), [result.message, "Reload Window"]);
+    }
+    assert.deepEqual(extension.executed, ["workbench.action.reloadWindow", "workbench.action.reloadWindow"]);
+    assert.deepEqual(releases, []);
+    assert.deepEqual(setup.calls, []);
+    assert.deepEqual(state.updates, []);
+    assert.doesNotMatch(extension.log.join("\n"), /integration unavailable|retry the temporary/i);
+  } finally { extension.dispose(); }
+});
+
+test("a newer hook with no known pending control requests update recovery and never patches the host", async () => {
+  const current = require("../../vscode-control/package.json").version;
+  for (const installedControlVersion of [() => current, async () => { throw new Error("private registry details"); }]) {
+    const setup = fixture([]);
+    const releases = [];
+    const extension = extensionFixture(setup, async () => { throw new Error("Installed Decision hook is newer than this VSIX"); },
+      undefined, { installedControlVersion, checkCompatibleRelease: version => releases.push(version) });
+    try {
+      assert.equal((await extension.integration.inspect(true, false)).status, "update-needed");
+      assert.deepEqual(releases, [setup.options.host.packageJSON.version]);
+      assert.deepEqual(extension.notifications, []);
+      extension.vscode.window.showWarningMessage = async (...args) => { extension.notifications.push(args); return "Check for Updates"; };
+      const result = await extension.commands.get("codexDecision.repairIntegration")();
+      assert.equal(result.status, "update-needed");
+      assert.match(result.message, /matching VSIX/);
+      assert.deepEqual(extension.notifications, [[result.message, "Check for Updates"]]);
+      assert.deepEqual(extension.executed, ["codexDecision.checkForUpdates"]);
+      assert.deepEqual(releases, [setup.options.host.packageJSON.version]);
+      assert.deepEqual(setup.calls, []);
+      assert.doesNotMatch(extension.log.join("\n"), /private registry details|retry the temporary/i);
+    } finally { extension.dispose(); }
+  }
+});
+
 test("diagnostics expose bounded errors without child process output or private environment", async () => {
   const error = Object.assign(patchError("unsupported Codex extension version; revalidate the composer patch"),
     { stdout: "synthetic-value", env: { FIXTURE: "synthetic-env" } });

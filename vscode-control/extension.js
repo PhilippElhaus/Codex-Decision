@@ -570,6 +570,7 @@ function activate(context) {
   } });
   const updates = activateUpdates(vscode, context);
   const integration = activateIntegration(vscode, context, { dataDirectory: configuredDirectory, ready,
+    installedControlVersion: updates?.installedControlVersion,
     checkCompatibleRelease: (hostVersion) => updates?.check({ hostVersion }) });
 }
 

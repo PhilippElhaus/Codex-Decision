@@ -8,7 +8,8 @@ const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 const { createHash } = require("node:crypto");
 const test = require("node:test");
-const { activateUpdates, releaseCandidate, downloadRelease, requestBytes, temporaryRoot, RELEASE_API } = require("../../vscode-control/updates");
+const { activateUpdates, registeredControlVersion, releaseCandidate, downloadRelease, requestBytes, temporaryRoot, RELEASE_API } = require("../../vscode-control/updates");
+const control = require("../../vscode-control/package.json");
 
 const vsix = Buffer.from("synthetic verified Decision VSIX");
 function release(version = "0.16.0") {
@@ -21,6 +22,76 @@ async function fixture(operation) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "decision-update-test-"));
   try { await operation(root); } finally { await fs.rm(root, { recursive: true }); }
 }
+
+async function profileFixture(root) {
+  const id = `${control.publisher}.${control.name}`;
+  const extensions = path.join(root, "extensions");
+  const user = path.join(root, "User");
+  const profile = path.join(user, "profiles", "example");
+  const context = profileRoot => ({
+    extensionUri: { fsPath: path.join(extensions, `${id}-${control.version}`) },
+    globalStorageUri: { fsPath: path.join(profileRoot, "globalStorage", id) },
+  });
+  const entry = version => ({ identifier: { id }, version, relativeLocation: `${id}-${version}` });
+  async function writeJson(filename, value) {
+    await fs.mkdir(path.dirname(filename), { recursive: true });
+    await fs.writeFile(filename, JSON.stringify(value));
+  }
+  const manifest = (version, overrides = {}) => writeJson(path.join(extensions, entry(version).relativeLocation, "package.json"),
+    { publisher: control.publisher, name: control.name, version, ...overrides });
+  const registry = (directory, entries) => writeJson(path.join(directory, "extensions.json"), entries);
+  await fs.mkdir(context(user).globalStorageUri.fsPath, { recursive: true });
+  await manifest(control.version);
+  return { extensions, user, profile, context, entry, manifest, registry };
+}
+
+test("the selected Decision VSIX follows the active profile registration and ignores orphaned versions", async t => fixture(async root => {
+  const f = await profileFixture(root);
+  await f.manifest("55.1.0");
+  await f.manifest("56.0.0");
+  await f.manifest("99.0.0");
+  await f.registry(f.extensions, [f.entry("55.1.0")]);
+  const opens = t.mock.method(fs, "open");
+  assert.equal(await registeredControlVersion(f.context(f.user)), "55.1.0");
+  assert.deepEqual(opens.mock.calls.map(call => call.arguments[0]), [
+    path.join(f.extensions, "extensions.json"), path.join(f.extensions, f.entry("55.1.0").relativeLocation, "package.json"),
+  ], "only the selected registry and its referenced manifest are read");
+  opens.mock.restore();
+
+  await fs.mkdir(f.context(f.profile).globalStorageUri.fsPath, { recursive: true });
+  await f.registry(f.profile, [f.entry("56.0.0")]);
+  assert.equal(await registeredControlVersion(f.context(f.profile)), "56.0.0");
+  assert.equal(await registeredControlVersion(f.context(f.user)), null,
+    "shared default global storage cannot identify the profile when named profiles exist");
+  await f.registry(f.profile, []);
+  assert.equal(await registeredControlVersion(f.context(f.profile)), null,
+    "a named profile does not inherit another profile's registration");
+}));
+
+test("the selected Decision VSIX requires an exact registration and matching package manifest", async () => fixture(async root => {
+  const f = await profileFixture(root);
+  const context = f.context(f.user);
+  const selected = { ...f.entry("55.1.0"), location: { fsPath: path.join(f.extensions, f.entry("55.1.0").relativeLocation) } };
+  await f.registry(f.extensions, [selected]);
+  assert.equal(await registeredControlVersion(context), null, "removed package");
+  for (const fields of [{ name: "unrelated" }, { publisher: "elsewhere" }, { version: "55.2.0" }]) {
+    await f.manifest(selected.version, fields);
+    assert.equal(await registeredControlVersion(context), null, JSON.stringify(fields));
+  }
+  await f.manifest(selected.version);
+  for (const entries of [[], [{ ...selected, identifier: { id: "another.extension" } }],
+    [{ ...selected, relativeLocation: "../extensions/" + selected.relativeLocation }],
+    [{ ...selected, relativeLocation: f.entry(control.version).relativeLocation }],
+    [{ ...selected, location: { fsPath: path.join(root, "unrelated") } }],
+    [selected, f.entry(control.version)]]) {
+    await f.registry(f.extensions, entries);
+    assert.equal(await registeredControlVersion(context), null, JSON.stringify(entries));
+  }
+  await f.registry(f.extensions, [selected]);
+  assert.equal(await registeredControlVersion(context), selected.version);
+  const development = { ...context, extensionUri: { fsPath: path.join(root, "vscode-control") } };
+  assert.equal(await registeredControlVersion(development), null, "development checkout");
+}));
 
 test("only a newer stable release with one exact digest-bound VSIX is selected", () => {
   assert.equal(releaseCandidate(release("0.15.1"), "0.15.1"), null);
@@ -171,6 +242,37 @@ test("automatic updates use the VSIX URI and offer reload without blocking or re
     assert.equal(setup.calls.length, 1, "the loaded old version must not trigger another install before reload");
     assert.match(setup.notifications.at(-1)[0], /Reload VS Code/);
   } finally { setup.dispose(); }
+});
+
+test("an externally selected VSIX prevents duplicate downloads and downgrades", async () => {
+  for (const external of ["0.16.0", "0.17.0"]) {
+    let downloads = 0;
+    const setup = activation({ installedControlVersion: async () => external, download: async () => { downloads++; } });
+    try {
+      assert.deepEqual(await setup.updater.check({ manual: true }), { status: "current", version: external });
+      assert.equal(downloads, 0);
+      assert.deepEqual(setup.calls, []);
+      assert.equal(setup.notifications.at(-1)?.[1], "Reload Window");
+    } finally { setup.dispose(); }
+  }
+});
+
+test("the updater rechecks external selection after downloading and cleans up a superseded VSIX", async () => {
+  for (const external of ["0.16.0", "0.17.0"]) {
+    let selected = null, downloads = 0, cleanups = 0;
+    const setup = activation({ installedControlVersion: async () => selected,
+      download: async () => {
+        downloads++;
+        selected = external;
+        return { filename: "/synthetic/codex-decision-0.16.0.vsix", cleanup: async () => { cleanups++; } };
+      } });
+    try {
+      assert.deepEqual(await setup.updater.check(), { status: "current", version: external });
+      assert.equal(downloads, 1);
+      assert.equal(cleanups, 1);
+      assert.deepEqual(setup.calls, []);
+    } finally { setup.dispose(); }
+  }
 });
 
 test("automatic checks respect production mode, settings, and daily cadence; manual checks remain available", async () => {

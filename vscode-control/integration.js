@@ -8,10 +8,12 @@ const { promisify } = require("node:util");
 const { wslLocation } = require("./private-paths");
 const { inspectHookTrust, trustWorkspace } = require("./integrated-install");
 const { syncMcpBinding } = require("./mcp-binding");
+const { newer } = require("./updates");
 const runFile = promisify(execFile);
 const { version: CONTROL_VERSION, codexDecisionHookVersion: HOOK_VERSION } = require("./package.json");
 const PANEL_VERSION_KEY = "codexDecision.integration.panelControlVersion";
 const PATCH_BUSY = "Decision patch is busy; retry later";
+const NEWER_HOOK = "Installed Decision hook is newer than this VSIX";
 const PATCH_CONFLICTS = new Set([
   "Codex asset already exists: webview/assets/decision-control.js",
   "Codex asset already exists: webview/assets/decision-settings.js",
@@ -224,7 +226,7 @@ const SAFE_FAILURES = [
   "Codex runs in Windows, but Decision dataDirectory is not a local Windows path; clear the Decision dataDirectory setting or enable Codex WSL integration",
   "Multiple Decision registrations need an explicit selection",
   "Decision is disabled in Codex; enable its existing registration before repair",
-  "Installed Decision hook is newer than this VSIX",
+  NEWER_HOOK,
   "Decision control and bundled hook versions differ; reinstall the matching VSIX",
   "This Decision registration needs a local marketplace for integrated updates",
   "Decision requires an available WSL Linux distribution",
@@ -234,7 +236,7 @@ const SAFE_FAILURES = [
   /^Decision installation (?:lock timed out|lock was interrupted|is busy); retry repair$/,
 ];
 
-function activateIntegration(vscode, context, { dataDirectory, ready = Promise.resolve(), checkCompatibleRelease,
+function activateIntegration(vscode, context, { dataDirectory, ready = Promise.resolve(), checkCompatibleRelease, installedControlVersion,
   platform = process.platform, localAppData = process.env.LOCALAPPDATA, run = runFile, io = fs,
   checkTrust = inspectHookTrust, syncMcp = syncMcpBinding, retryDelaysMs = [2000, 5000, 15000],
   trustRecheckMs = 60_000 } = {}) {
@@ -302,6 +304,12 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
       panelRestored = true;
     }
   };
+  function checkRelease(hostVersion) {
+    if (hostVersion && checkCompatibleRelease) {
+      void Promise.resolve().then(() => !disposed && checkCompatibleRelease(hostVersion))
+        .catch(() => { if (!disposed) report("Decision could not check for a compatible release."); });
+    }
+  }
   async function inspect(repair, manual) {
     while (inFlight) {
       if (!manual) return inFlight;
@@ -313,11 +321,11 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     }
     const inspectSelectedHost = async () => {
       const scope = scopeGeneration;
-      let hostVersion = null;
       let mcpBinding;
       const host = selectedHost();
       const hostPath = host?.extensionPath;
       const selectedVersion = host?.packageJSON?.version;
+      const hostVersion = typeof selectedVersion === "string" && /^\d+\.\d+\.\d+$/.test(selectedVersion) ? selectedVersion : null;
       const hostChanged = () => {
         const current = selectedHost();
         return current?.extensionPath !== hostPath || current?.packageJSON?.version !== selectedVersion;
@@ -340,7 +348,6 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           if (disposed) return;
           if (hostChanged()) return { status: "host-changed" };
         }
-        if (/^\d+\.\d+\.\d+$/.test(host?.packageJSON?.version || "")) hostVersion = host.packageJSON.version;
         const checkUi = manual || automaticUi();
         const result = checkUi ? await runIntegration({
           host,
@@ -410,6 +417,32 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         if (disposed) return;
         if (hostChanged()) return { status: "host-changed" };
         const diagnostic = failureMessage(error);
+        if (diagnostic === NEWER_HOOK) {
+          let selected;
+          try { selected = await installedControlVersion?.(); } catch { /* The active profile may be unavailable. */ }
+          if (disposed) return;
+          if (hostChanged()) return { status: "host-changed" };
+          if (scope !== scopeGeneration) return { status: "rescheduled" };
+          clearTimeout(retryTimer);
+          clearTimeout(trustTimer);
+          trustGeneration++;
+          retryCount = 0;
+          integrationFault = null;
+          const pendingReload = newer(selected, CONTROL_VERSION);
+          const message = pendingReload
+            ? `Decision ${selected} is installed. Reload this window to activate it.`
+            : `The installed Decision hook is newer than control ${CONTROL_VERSION}. Check for a newer Decision control or install the matching VSIX.`;
+          if (manual || reportedFailure !== message) report(message);
+          if (manual) {
+            const action = pendingReload ? "Reload Window" : "Check for Updates";
+            notify(pendingReload ? "showInformationMessage" : "showWarningMessage", message, [action], selectedAction => {
+              if (selectedAction === action) return vscode.commands.executeCommand(
+                pendingReload ? "workbench.action.reloadWindow" : "codexDecision.checkForUpdates");
+            });
+          } else if (!pendingReload) checkRelease(hostVersion);
+          reportedFailure = message;
+          return { status: pendingReload ? "reload-needed" : "update-needed", message };
+        }
         const message = `${hostVersion ? `Codex ${hostVersion}: ` : ""}${diagnostic}`;
         const recovery = /^unsupported Codex (?:extension version|assets)/.test(diagnostic)
           ? "Run Decision: Check for Updates or install the latest Codex Decision VSIX through VS Code's Extensions menu (Install from VSIX), reload the window, then run Decision: Repair Integration."
@@ -417,10 +450,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         report(`Decision integration unavailable: ${message}`);
         if (recovery) report(recovery);
         if (recovery && !manual) {
-          if (hostVersion && checkCompatibleRelease) {
-            void Promise.resolve().then(() => !disposed && checkCompatibleRelease(hostVersion))
-              .catch(() => { if (!disposed) report("Decision could not check for a compatible release."); });
-          }
+          checkRelease(hostVersion);
           return { status: "hook-only", message, ...(mcpBinding ? { mcpBinding } : {}) };
         }
         if (!manual && error.retryable === true && retry()) {

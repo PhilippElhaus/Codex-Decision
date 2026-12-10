@@ -8,7 +8,9 @@ const { promisify } = require("node:util");
 const { createHash } = require("node:crypto");
 // The callback API also resolves Windows RAM drives that native realpath rejects.
 const realpath = promisify(require("node:fs").realpath);
-const CURRENT_VERSION = require("./package.json").version;
+const { version: CURRENT_VERSION, publisher, name } = require("./package.json");
+const { readFileRecord, validateDirectoryPath } = require("./private-records");
+const CONTROL_ID = `${publisher}.${name}`;
 const RELEASE_API = "https://api.github.com/repos/PhilippElhaus/Codex-Decision/releases/latest";
 const RELEASE_BASE = "https://github.com/PhilippElhaus/Codex-Decision/releases/download/";
 const MAX_VSIX_BYTES = 50_000_000;
@@ -28,6 +30,44 @@ function newer(actual, expected) {
   if (!a || !b) return false;
   for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return a[index] > b[index];
   return false;
+}
+
+// An activated Extension object can keep its old version after a CLI install.
+// Consult the profile's selection, since several VSIX versions can coexist on disk.
+async function registeredControlVersion(context) {
+  try {
+    const loaded = context.extensionUri?.fsPath;
+    const storage = context.globalStorageUri?.fsPath;
+    if (!loaded || !storage || !path.isAbsolute(loaded) || !path.isAbsolute(storage) ||
+        !path.basename(loaded).startsWith(CONTROL_ID + "-") || path.basename(storage) !== CONTROL_ID ||
+        path.basename(path.dirname(storage)) !== "globalStorage") return null;
+    const profile = path.dirname(path.dirname(storage));
+    const root = path.dirname(loaded);
+    let registry;
+    if (path.basename(profile) === "User") {
+      // Named profiles may share default global storage but select different extensions.
+      const profiles = await fs.readdir(path.join(profile, "profiles"), { withFileTypes: true })
+        .catch(error => { if (error.code === "ENOENT") return []; throw error; });
+      if (profiles.some(entry => entry.name !== "builtin" && (entry.isDirectory() || entry.isSymbolicLink()))) return null;
+      registry = path.join(root, "extensions.json");
+    } else if (path.basename(path.dirname(profile)) === "profiles") {
+      registry = path.join(profile, "extensions.json");
+    } else return null;
+    await validateDirectoryPath(path.dirname(registry));
+    const record = await readFileRecord(registry, 4_000_000);
+    if (!record) return null;
+    const rows = JSON.parse(record.bytes).filter(row => row?.identifier?.id === CONTROL_ID);
+    if (rows.length !== 1) return null;
+    const { version, relativeLocation, location } = rows[0];
+    if (!stableVersion(version) || relativeLocation !== `${CONTROL_ID}-${version}`) return null;
+    const directory = path.join(root, relativeLocation);
+    if (location?.fsPath && path.relative(directory, location.fsPath) !== "") return null;
+    await validateDirectoryPath(directory);
+    const manifest = await readFileRecord(path.join(directory, "package.json"), 256_000);
+    if (!manifest) return null;
+    const installed = JSON.parse(manifest.bytes);
+    return installed.publisher === publisher && installed.name === name && installed.version === version ? version : null;
+  } catch { return null; }
 }
 
 function releaseCandidate(release, currentVersion = CURRENT_VERSION) {
@@ -192,6 +232,11 @@ function activateUpdates(vscode, context, options = {}) {
   const production = vscode.ExtensionMode?.Production != null && context.extensionMode === vscode.ExtensionMode.Production;
   const loadedVersion = options.currentVersion || CURRENT_VERSION;
   let installedVersion = loadedVersion;
+  const readInstalledVersion = options.installedControlVersion || (() => registeredControlVersion(context));
+  async function installedControlVersion() {
+    const version = await readInstalledVersion();
+    return newer(version, installedVersion) ? version : installedVersion;
+  }
   output.appendLine(`Decision updater loaded for control ${loadedVersion}.`);
   let inFlight = null, controller = null, disposed = false, activeManual = false;
   let checkingHosts, unsavedCheck;
@@ -248,18 +293,23 @@ function activateUpdates(vscode, context, options = {}) {
         const bytes = await request(RELEASE_API, { maxBytes: 1_000_000, signal });
         let release;
         try { release = JSON.parse(bytes.toString("utf8")); } catch { throw refusal("GitHub returned invalid Decision release metadata"); }
-        const candidate = releaseCandidate(release, installedVersion);
-        if (!candidate) {
-          completed = true;
-          output.appendLine(`No newer stable Decision release than ${installedVersion} is available.`);
-          if (manual) notify("showInformationMessage", installedVersion === loadedVersion
-            ? `Decision ${installedVersion} is up to date.`
-            : `Decision ${installedVersion} is installed. Reload VS Code to activate the update.`,
-          installedVersion === loadedVersion ? undefined : "Reload Window");
-          return { status: "current", version: installedVersion };
+        let selected = await installedControlVersion();
+        const candidate = releaseCandidate(release, selected);
+        // A peer window can finish installing while the release asset is downloading.
+        if (candidate) {
+          downloaded = await download(candidate, { request, signal, tempRoot: options.tempRoot });
+          selected = await installedControlVersion();
         }
-        downloaded = await download(candidate, { request, signal, tempRoot: options.tempRoot });
         if (disposed || signal.aborted || !manual && !enabled()) throw cancelled();
+        if (!candidate || !newer(candidate.version, selected)) {
+          completed = true;
+          output.appendLine(`No newer stable Decision release than ${selected} is available.`);
+          if (manual) notify("showInformationMessage", selected === loadedVersion
+            ? `Decision ${selected} is up to date.`
+            : `Decision ${selected} is installed. Reload VS Code to activate the update.`,
+          selected === loadedVersion ? undefined : "Reload Window");
+          return { status: "current", version: selected };
+        }
         // A Uri selects VSIX installation. A string would select a Marketplace ID.
         await vscode.commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(downloaded.filename));
         installedVersion = candidate.version;
@@ -293,7 +343,7 @@ function activateUpdates(vscode, context, options = {}) {
   if (vscode.workspace?.onDidChangeConfiguration) context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
     if (event.affectsConfiguration("codexDecision.autoUpdate") && !enabled() && !activeManual) controller?.abort();
   }));
-  return { check, dispose: () => disposable.dispose() };
+  return { check, installedControlVersion, dispose: () => disposable.dispose() };
 }
 
-module.exports = { activateUpdates, releaseCandidate, downloadRelease, requestBytes, temporaryRoot, RELEASE_API };
+module.exports = { activateUpdates, registeredControlVersion, newer, releaseCandidate, downloadRelease, requestBytes, temporaryRoot, RELEASE_API };
