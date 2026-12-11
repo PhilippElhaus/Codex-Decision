@@ -57,19 +57,26 @@ test("panel counts calls made for the selected thread and sends only user-facing
   const config = { schema_version: 4, enabled: true, mode: "replace", relevance_policy: { relevant_max: 5 } };
   await fs.writeFile(path.join(directory, "config.json"), JSON.stringify(config));
   await writeHealth(advisory, { api_requests: 3, responses_received: 2, responses_validated: 2,
-    request_failures: 0, request_cancelled: 1 });
-  await writeHealth(path.join(root, "assistance"), {});
+    request_failures: 0, request_cancelled: 1, workflow_requests: { review_patch: 1 } });
+  await writeHealth(path.join(root, "assistance"), { workflow_requests: {
+    connection_check: 1, rank_context: 2, verify_completion: 1, review_report: 1 } });
   await writeHealth(other, {});
   const activity = await readPanelActivity(directory);
   assert.deepEqual(activity, { calls: 7, totals: { completed: 2, replaced: 1, linesActuallyOmitted: 6,
-    partialCounters: [] }, message: "Waiting for tool output.",
+    callsByUse: { filtering: 5, review_patch: 1, unclassified: 1 }, partialCounters: [] }, message: "Waiting for tool output.",
     hookActivity: { kind: "ready", message: "Waiting for tool output." } });
+
+  const installation = await readPanelActivity(root, {}, true);
+  assert.equal(installation.installation, true);
+  assert.equal(installation.calls, 5, "unscoped activity excludes all thread ledgers");
+  assert.deepEqual(installation.totals.callsByUse, { filtering: 0, rank_context: 2, completion: 2, connection_check: 1 });
+  assert.equal(installation.triageFailure, undefined);
 
   await writeHealth(advisory, { api_requests: 4, responses_received: 2, responses_validated: 2,
     request_failures: 0, request_cancelled: 1 });
   const pending = await readPanelActivity(directory);
   assert.equal(pending.calls, 7, "an unresolved registration can still be cancelled before send");
-  assert.deepEqual(pending.totals.partialCounters, ["calls"]);
+  assert.deepEqual(pending.totals.partialCounters, ["unclassified", "calls"]);
   await writeHealth(advisory, { api_requests: 4, responses_received: 2, responses_validated: 2,
     request_failures: 1, request_cancelled: 1 });
   const settled = await readPanelActivity(directory);
@@ -78,7 +85,7 @@ test("panel counts calls made for the selected thread and sends only user-facing
   await fs.writeFile(path.join(advisory, "logs", "hook-health.json"), "{broken");
   const unreadable = await readPanelActivity(directory);
   assert.equal(unreadable.calls, 5);
-  assert.deepEqual(unreadable.totals.partialCounters, ["calls"]);
+  assert.deepEqual(unreadable.totals.partialCounters, ["unclassified", "calls"]);
   assert.equal(unreadable.totals.linesActuallyOmitted, 6);
 });
 
@@ -207,7 +214,7 @@ test("panel keeps each decision visible through its animation and a one second r
   }
 });
 
-test("panel is empty without a thread and reports corrupt session data outside the panel", async () => {
+test("panel switches between unscoped activity and the selected thread, including during recovery", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "decision-panel-test-"));
   const messages = [];
   const faults = [];
@@ -224,12 +231,14 @@ test("panel is empty without a thread and reports corrupt session data outside t
   } finally { Module._load = originalLoad; }
   let active = null;
   const provider = new LatestDecisionProvider({}, () => active, () => Date.now(),
-    (fault) => faults.push(fault));
+    (fault) => faults.push(fault), null, () => directory);
   provider.view = { visible: true, webview: { postMessage: async (message) => messages.push(message) } };
   try {
     await provider.refresh();
     const emptyScope = messages.at(-1).scope;
-    assert.deepEqual(messages.at(-1), { type: "decision", decision: null, scope: emptyScope });
+    assert.equal(messages.at(-1).decision, null);
+    assert.equal(messages.at(-1).activity.installation, true);
+    assert.equal(messages.at(-1).activity.calls, 0);
     assert.equal(faults.at(-1), null);
     active = directory;
     await fs.mkdir(path.join(directory, "logs"));

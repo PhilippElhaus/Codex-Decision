@@ -11,7 +11,7 @@ struct Draft {
     timeout_ms: u64,
 }
 
-fn result(draft: Draft) -> Result<Value, String> {
+fn result(draft: Draft, data_dir: Option<&Path>) -> Result<Value, String> {
     let selected = Provider::parse(&draft.provider).map_err(|_| "DECISION_INVALID_SETTINGS")?;
     let connection = match (selected, draft.custom_provider) {
         (Provider::Custom, Some(custom)) => {
@@ -35,13 +35,37 @@ fn result(draft: Draft) -> Result<Value, String> {
     });
     let encoded = encode_request_for(&request, connection.protocol)
         .map_err(|_| "DECISION_INVALID_SETTINGS")?;
+    let agent = connection.agent();
+    let ledger = data_dir.map(|dir| dir.join("assistance"));
+    if let Some(dir) = &ledger {
+        hook_health(dir, "request", "").map_err(|_| "DECISION_CONFIG_ERROR")?;
+    }
     let response = post(
-        &connection.agent(),
+        &agent,
         &connection.endpoint,
         connection.header.as_ref(),
         Duration::from_millis(draft.timeout_ms.clamp(1, 6000)),
         &encoded,
     );
+    let received = response.is_ok();
+    let answer = check_response(response, &connection, selected, &request);
+    if let Some(dir) = &ledger {
+        report_health(request_result(
+            dir,
+            received,
+            answer.is_ok(),
+            Some("connection_check"),
+        ));
+    }
+    answer
+}
+
+fn check_response(
+    response: Result<ureq::Response, Box<ureq::Transport>>,
+    connection: &Connection,
+    selected: Provider,
+    request: &Value,
+) -> Result<Value, String> {
     let response = match response {
         Ok(response) if (200..300).contains(&response.status()) => response,
         Ok(response) if response.status() >= 400 => {
@@ -75,7 +99,7 @@ fn result(draft: Draft) -> Result<Value, String> {
         let answer = &answers[0];
         // Connection tests have always ignored unrelated response metadata.
         // Project the documented answer before using the normal wire decoder.
-        let normalized = connection.normalize(&request, json!({"model":actual,
+        let normalized = connection.normalize(request, json!({"model":actual,
             "answers":[{"name":answer["name"], "type":answer["type"], "probability":answer["probability"]}]}))
             .map_err(|_| "DECISION_INVALID_RESPONSE")?;
         normalized["answers"]["ready"]["noul"].as_f64()
@@ -135,7 +159,18 @@ pub(crate) fn run() {
             return Err("DECISION_INVALID_SETTINGS".into());
         }
         let value = strict_json::parse(&input).map_err(|_| "DECISION_INVALID_SETTINGS")?;
-        result(serde_json::from_value(value).map_err(|_| "DECISION_INVALID_SETTINGS")?)
+        let args: Vec<_> = std::env::args_os().skip(2).collect();
+        let data_dir = match args.as_slice() {
+            [] => None,
+            [flag, dir] if flag == "--data-dir" && Path::new(dir).is_absolute() => {
+                Some(Path::new(dir))
+            }
+            _ => return Err("DECISION_INVALID_SETTINGS".into()),
+        };
+        result(
+            serde_json::from_value(value).map_err(|_| "DECISION_INVALID_SETTINGS")?,
+            data_dir,
+        )
     })();
     let value = response.unwrap_or_else(|reason| json!({"ok":false, "reason":reason}));
     println!("{value}");

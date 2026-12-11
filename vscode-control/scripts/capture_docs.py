@@ -97,7 +97,7 @@ def chromium_capture() -> None:
             page.close()
             for state, name, height, count, expected in (
                 ('fifty', 'decision-panel.png', 900, 50, ('47 / 50 removed',)),
-                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', '2 API calls', 'Outputs evaluated', 'Outputs shortened', 'Lines removed')),
+                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', '5 API calls', 'Patch review', 'Completion review', 'Lines removed')),
             ):
                 page = browser.new_page(viewport={'width': 1200, 'height': height})
                 page.goto((ROOT.parent / 'tests/browser/decision_panel_harness.html').as_uri() + f'?{state}&capture')
@@ -167,7 +167,7 @@ def main() -> None:
         panel_address = 'file:///' + quote(windows_path(ROOT.parent / 'tests/browser/decision_panel_harness.html').replace('\\', '/'), safe='/:')
         for state, name, height, row_count, expected in (
             ('fifty', 'decision-panel.png', 900, 50, ('47 / 50 removed',)),
-                ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', '2 API calls', 'Outputs evaluated', 'Outputs shortened', 'Lines removed')),
+            ('fifty&totals', 'decision-totals.png', 900, 0, ('This thread', '5 API calls', 'Patch review', 'Completion review', 'Lines removed')),
         ):
             panel = IMAGES / name
             result = subprocess.run([

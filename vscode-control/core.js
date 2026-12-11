@@ -153,7 +153,7 @@ async function readHookHealth(directory) {
     if (!record) return null;
     const health = parseUnsignedJson(record.bytes,keys => keys.length === 1 &&
       (["version","counter_scheme","last_seen_ms","last_success_ms","last_error_ms","last_skip_ms"].includes(keys[0]) ||
-        Object.hasOwn(HEALTH_ACTIVITY_KEYS,keys[0])) || keys.length === 2 && ["skip_counts","skip_details"].includes(keys[0]));
+        Object.hasOwn(HEALTH_ACTIVITY_KEYS,keys[0])) || keys.length === 2 && ["skip_counts","skip_details","workflow_requests"].includes(keys[0]));
     if (!health || health.version !== 1 || typeof health.hook_version !== "string" ||
         health.hook_version.length > 80 || !/^\d+\.\d+\.\d+$/.test(health.hook_version) ||
         !Number.isSafeInteger(health.last_seen_ms) || health.last_seen_ms <= 0 ||
@@ -169,6 +169,15 @@ async function readHookHealth(directory) {
     }
     if (health.skip_counts !== undefined) validateCounterMap(health.skip_counts, "skip counts");
     if (health.skip_details !== undefined) validateCounterMap(health.skip_details, "skip details");
+    if (health.workflow_requests !== undefined) {
+      const counts = validateCounterMap(health.workflow_requests, "workflow requests");
+      const workflows = ["rank_context", "triage_failure", "review_patch", "review_report",
+        "verify_completion", "resume_verification", "connection_check"];
+      const total = Object.values(counts).reduce((sum, count) => sum + BigInt(count), 0n);
+      if (Object.keys(counts).some(key => !workflows.includes(key)) ||
+          total > BigInt(health.responses_validated ?? 0) + BigInt(health.request_failures ?? 0))
+        throw new Error("Invalid Decision workflow requests");
+    }
     if (health.counter_scheme !== undefined && health.counter_scheme !== 1) throw new Error("Unsupported Decision counter scheme");
     if (health.counter_scheme === 1 && health.partial_counters === undefined) throw new Error("Missing Decision counter coverage");
     if (health.partial_counters !== undefined && (!Array.isArray(health.partial_counters) ||

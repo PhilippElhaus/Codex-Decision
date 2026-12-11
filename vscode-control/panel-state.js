@@ -167,25 +167,46 @@ async function readCapturedTestFailure(directory, summaryCache) {
   return summaryCache.failureOffer;
 }
 
-async function readPanelActivity(directory, cache = {}) {
-  const [stats, assistance, config] = await Promise.all([
-    readSessionActivity(directory),
-    readSessionActivity(path.join(directory, "assistance")).catch(() => null),
-    readConfig(directory),
-  ]);
+function summarizeCalls(stats, assistance, partialCounters) {
   const filtering = sentCalls(stats);
   const advisory = sentCalls(assistance);
+  const workflows = assistance?.hookHealth?.workflow_requests || {};
+  const { verify_completion = 0, review_report = 0, ...otherWorkflows } = workflows;
+  const callsByUse = { filtering: filtering.count, ...otherWorkflows };
+  const completionReviews = verify_completion + review_report;
+  if (completionReviews) callsByUse.completion = completionReviews;
+  if (filtering.partial) partialCounters.push("filtering");
+  // Older ledgers recorded total sends without their purpose. Keep those
+  // sends visible without assigning them to a workflow retrospectively.
+  const classified = Object.values(workflows).reduce((sum, value) => sum + value, 0);
+  const unclassified = (advisory.count ?? 0) - classified;
+  if (unclassified > 0 || advisory.partial) {
+    callsByUse.unclassified = unclassified || null;
+    if (advisory.partial) partialCounters.push("unclassified");
+  }
   const known = (filtering.count ?? 0) + (advisory.count ?? 0);
   const partial = filtering.partial || advisory.partial;
   const calls = Number.isSafeInteger(known) && (known > 0 || !partial) ? known : null;
-  const { completed, replaced, linesActuallyOmitted } = stats;
+  if (partial && calls !== null) partialCounters.push("calls");
+  return { calls, callsByUse };
+}
+
+async function readPanelActivity(directory, cache = {}, installation = false) {
+  const [stats, assistance, config] = await Promise.all([
+    readSessionActivity(directory),
+    readSessionActivity(path.join(directory, "assistance")).catch(() => null),
+    installation ? null : readConfig(directory),
+  ]);
   const partialCounters = stats.partialCounters.filter(key =>
     ["completed", "replaced", "linesActuallyOmitted"].includes(key));
-  if (partial && calls !== null) partialCounters.push("calls");
+  const { calls, callsByUse } = summarizeCalls(stats, assistance, partialCounters);
+  const { completed, replaced, linesActuallyOmitted } = stats;
+  const totals = { completed, replaced, linesActuallyOmitted, callsByUse, partialCounters };
+  if (installation) return { installation: true, calls, totals };
   let hookActivity = describeHookActivity(config.enabled, stats.hookHealth);
   if (hookActivity.kind === "skip") hookActivity = { kind: "ready", message: "Waiting for tool output." };
   const triageFailure = config.enabled ? await readCapturedTestFailure(directory, cache).catch(() => null) : null;
-  return { calls, totals: { completed, replaced, linesActuallyOmitted, partialCounters },
+  return { calls, totals,
     message: hookActivity.message, hookActivity, ...(triageFailure ? { triageFailure } : {}) };
 }
 

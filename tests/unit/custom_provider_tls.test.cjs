@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { validateCustomProvider } = require("../../vscode-control/providers");
 const { runProcess } = require("../../vscode-control/assistance-client");
+const { providerProbe } = require("../../vscode-control/native-command");
 const { checkHealth, customCredentialIdentity, saveProviderSettings, readGlobalSettings, readApiKey } = require("../../vscode-control/core");
 const readFixture = name => fs.readFileSync(path.join(__dirname, "../fixtures", name), "utf8");
 const certificate = readFixture("custom-provider-server.pem");
@@ -96,7 +97,7 @@ test("the native draft probe uses hook trust and keeps the draft ephemeral", { s
     response.end(status === 200 ? healthBody("resolved-model-v2") : '{"error":{"code":"expired"}}');
   });
   const data = await fsp.mkdtemp(path.join(os.tmpdir(), "decision-native-probe-"));
-  t.after(() => fsp.rmdir(data));
+  t.after(() => fsp.rm(data, { recursive: true, force: true }));
   const invoke = async changes => JSON.parse(await runProcess(nativeHook, ["--probe-provider"], {
     env: { ...process.env, PLUGIN_DATA: data },
     input: JSON.stringify({ provider: "custom", credential: "synthetic-draft-key", timeout_ms: 1000,
@@ -109,6 +110,24 @@ test("the native draft probe uses hook trust and keeps the draft ephemeral", { s
   status = 401;
   assert.equal((await invoke()).reason, "DECISION_KEY_EXPIRED");
   assert.deepEqual(await fsp.readdir(data), []);
+
+  const check = providerProbe(async (_tool, scope, args, options) =>
+    JSON.parse(await runProcess(nativeHook, args(scope), options)), data);
+  const draft = { provider: "custom", credential: "synthetic-draft-key", timeout_ms: 1000,
+    custom_provider: custom({ endpoint, auth: "header", header_name: "X-API-Key" }) };
+  const signal = AbortSignal.timeout(6000);
+  assert.equal((await check(draft, signal)).reason, "DECISION_KEY_EXPIRED");
+  status = 200;
+  assert.equal((await check(draft, signal)).ok, true);
+  assert.equal((await check({ ...draft, credential: "" }, signal)).reason, "DECISION_KEY_INVALID");
+  const saved = await fsp.readFile(path.join(data, "assistance", "logs", "hook-health.json"), "utf8");
+  const health = JSON.parse(saved);
+  assert.deepEqual(health.workflow_requests, { connection_check: 2 });
+  assert.equal(health.api_requests, 2);
+  assert.equal(health.responses_received, 2);
+  assert.equal(health.responses_validated, 1);
+  assert.doesNotMatch(saved, /synthetic-draft-key|127\.0\.0\.1|team\/decision-alias/);
+  assert.deepEqual(await fsp.readdir(data), ["assistance"]);
 });
 
 test("custom TLS requests reject redirects and bound streamed responses", async t => {

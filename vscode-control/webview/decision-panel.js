@@ -47,8 +47,8 @@
     cachedRows.length = 0;
     visibleRows = 0;
     cancelAnimationFrame(animation);
-    const message = currentActivity ? activityMessage() || "No evaluated output yet." :
-      "Select a Codex thread to see its activity.";
+    const message = !currentActivity || currentActivity.installation ? "Select a Codex thread to see its activity." :
+      activityMessage() || "No evaluated output yet.";
     app.replaceChildren(makeHeader("Decision").header);
     if (!currentActivity?.triageFailure || currentActivity.hookActivity?.kind === "error") {
       const empty = emptyMessage(message);
@@ -113,7 +113,9 @@
     const partial = currentActivity?.totals?.partialCounters?.includes("calls");
     const value = window.DecisionTotals.count(calls, partial);
     counts.textContent = `${value} API call${calls === 1 ? "" : "s"}`;
-    counts.title = "Decision provider calls for this thread. ≥ means at least this many calls. A dash means the count is unknown.";
+    counts.hidden = Boolean(currentActivity?.installation && panelMode === "latest");
+    counts.title = (currentActivity?.installation ? "Decision provider calls outside threads in this installation." :
+      "Decision provider calls for this thread.") + " ≥ means at least this many calls. A dash means the count is unknown.";
     const status = app.querySelector(".activity-status");
     const message = latestDecision && panelMode === "latest" ? activityMessage() : "";
     status.hidden = !message;
@@ -146,11 +148,12 @@
     if (panelMode === "totals") {
       currentId = null;
       cancelAnimationFrame(animation);
-      const { header } = makeHeader(currentActivity ? "This thread" : "Decision");
+      const { header } = makeHeader(currentActivity?.installation ? "Installation · outside threads" :
+        currentActivity ? "This thread" : "Decision");
       let body;
       if (!currentActivity) body = emptyMessage("Select a Codex thread to see its activity.");
-      else if (currentActivity.unavailable) body = emptyMessage("Saved activity could not be read for this thread.");
-      else body = window.DecisionTotals.render(currentActivity.totals);
+      else if (currentActivity.unavailable) body = emptyMessage(currentActivity.message);
+      else body = window.DecisionTotals.render(currentActivity.totals, currentActivity.installation);
       app.replaceChildren(header, body);
     } else if (pausedDecision || latestDecision) {
       renderBatchDecision(pausedDecision || latestDecision);

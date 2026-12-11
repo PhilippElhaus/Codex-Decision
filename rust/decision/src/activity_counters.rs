@@ -114,6 +114,30 @@ pub fn validate_health_counters(health: &Value) -> Result<(), String> {
             return Err("missing hook health counter".into());
         }
     }
+    if let Some(value) = health.get("workflow_requests") {
+        let counts = value.as_object().ok_or("invalid workflow requests")?;
+        let mut total = 0u128;
+        for (workflow, count) in counts {
+            if !matches!(
+                workflow.as_str(),
+                "rank_context"
+                    | "triage_failure"
+                    | "review_patch"
+                    | "review_report"
+                    | "verify_completion"
+                    | "resume_verification"
+                    | "connection_check"
+            ) {
+                return Err("invalid request workflow".into());
+            }
+            total += u128::from(count.as_u64().ok_or("invalid workflow request count")?);
+        }
+        let terminal = u128::from(health["responses_validated"].as_u64().unwrap_or(0))
+            + u128::from(health["request_failures"].as_u64().unwrap_or(0));
+        if total > terminal {
+            return Err("workflow requests exceed confirmed sends".into());
+        }
+    }
     for name in ["skip_counts", "skip_details"] {
         if let Some(value) = health.get(name) {
             let counts = value.as_object().ok_or("invalid hook health counters")?;

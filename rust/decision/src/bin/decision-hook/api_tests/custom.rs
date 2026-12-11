@@ -69,6 +69,7 @@ fn custom_choice_answers_keep_strict_distribution_validation_for_both_schemas() 
                 &request,
                 &connection,
                 2.0,
+                None,
                 classification,
             );
             server.join().unwrap();

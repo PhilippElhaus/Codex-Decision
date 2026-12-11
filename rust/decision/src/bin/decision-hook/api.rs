@@ -51,6 +51,7 @@ pub(super) fn evaluate<T>(
     request: &Value,
     connection: &Connection,
     timeout: f64,
+    workflow: Option<&str>,
     validate: impl FnOnce(&Value) -> Result<T, String>,
 ) -> Result<(Value, T), EvaluationFailure> {
     validate_request_budget(request)?;
@@ -70,6 +71,7 @@ pub(super) fn evaluate<T>(
         &encoded,
         connection,
         timeout,
+        workflow,
         validate,
     )
 }
@@ -105,6 +107,7 @@ fn evaluate_prepared<T>(
         encoded,
         &connection,
         timeout,
+        None,
         validate,
     )
     .map_err(|error| error.reason)
@@ -119,6 +122,7 @@ fn evaluate_prepared_inner<T>(
     encoded: &[u8],
     connection: &Connection,
     timeout: f64,
+    workflow: Option<&str>,
     validate: impl FnOnce(&Value) -> Result<T, String>,
 ) -> Result<(Value, T), EvaluationFailure> {
     // Count attempts before sending, including requests whose answers fail.
@@ -180,7 +184,12 @@ fn evaluate_prepared_inner<T>(
             .and_then(|(response, _)| response.get("usage")),
     );
     if !outcome.cancelled {
-        report_health(request_result(scoped, outcome.received, result.is_ok()));
+        report_health(request_result(
+            scoped,
+            outcome.received,
+            result.is_ok(),
+            workflow,
+        ));
     }
     result
 }

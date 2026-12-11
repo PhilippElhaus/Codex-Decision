@@ -164,6 +164,11 @@ fn hook_health_detail(
         }
         "success" => health["last_success_ms"] = json!(now),
         "response_validated" | "response_invalid" | "request_failed" => {
+            // Attribute only confirmed sends and commit their purpose with the outcome.
+            if let Some(workflow) = detail {
+                let previous = health["workflow_requests"][workflow].as_u64().unwrap_or(0);
+                health["workflow_requests"][workflow] = json!(checked_counter_add(previous, 1)?);
+            }
             for (name, increment) in [
                 ("responses_received", u64::from(outcome != "request_failed")),
                 (
@@ -236,11 +241,12 @@ pub(super) fn request_result(
     data_dir: &Path,
     received: bool,
     validated: bool,
+    workflow: Option<&str>,
 ) -> Result<(), String> {
     if validated && !received {
         return Err("invalid request result".into());
     }
-    hook_health(
+    hook_health_detail(
         data_dir,
         if validated {
             "response_validated"
@@ -250,6 +256,7 @@ pub(super) fn request_result(
             "request_failed"
         },
         "",
+        workflow,
     )
 }
 

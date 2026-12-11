@@ -42,8 +42,10 @@ Select **Latest** to see the last line evaluation. The upper-right corner of bot
 
 When a supported test run fails, select **Triage failure** in **Latest**. Test Explorer shows the likely cause, review priority, and original failure text. [Failure triage details](failure-triage.md)
 
-Select **Totals** to see how many outputs Decision evaluated, how many it shortened, and how many lines it removed from prepared replacements. Previews count as evaluations. Switching threads restores that thread’s totals. Incomplete history shows a lower bound (`≥`) or an unknown value (`—`).
+Select **Totals** to see which features made API calls in this thread. The breakdown includes output filtering, context ranking, patch and completion reviews, failure triage, and interruption recovery when used. Older assistance calls without a recorded purpose appear as **Unclassified assistance**. The output totals count evaluations, shortened outputs, and lines removed from prepared replacements. Previews count as evaluations. Incomplete history shows a lower bound (`≥`) or an unknown value (`—`).
 
-<img src="../images/decision-totals.png" width="1000" alt="Totals for one thread showing two API calls, two outputs evaluated, one shortened, and 47 lines removed">
+On the Codex home screen, **Totals** shows calls made outside threads in this installation, including connection checks and assistance commands without a thread. Selecting a thread restores its own counts.
+
+<img src="../images/decision-totals.png" width="1000" alt="Five API calls for one thread, including two for output filtering, two for patch review, and one for completion review">
 
 Screenshots use synthetic, key-free data. Panel removals describe prepared hook output. See [measurement](../operations/measurement.md) for delivery limits.

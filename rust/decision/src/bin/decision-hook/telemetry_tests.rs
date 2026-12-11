@@ -172,7 +172,7 @@ fn older_writer_cannot_leave_new_request_outcomes_falsely_exact() {
         json!(codex_decision::activity_counters::REQUEST_OUTCOME_COUNTERS)
     );
     hook_health(&data, "request", "").unwrap();
-    request_result(&data, false, false).unwrap();
+    request_result(&data, false, false, None).unwrap();
     let later = health(&data);
     assert_eq!(later["api_requests"], 2);
     assert_eq!(later["request_failures"], 1);
@@ -309,9 +309,13 @@ fn optional_health_metadata_is_validated_before_and_after_mutation() {
 fn request_results_distinguish_received_validated_failed_and_cancelled_attempts() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    for (received, validated) in [(true, true), (true, false), (false, false)] {
+    for (received, validated, workflow) in [
+        (true, true, Some("review_patch")),
+        (true, false, Some("review_patch")),
+        (false, false, Some("review_report")),
+    ] {
         hook_health(&data, "request", "").unwrap();
-        request_result(&data, received, validated).unwrap();
+        request_result(&data, received, validated, workflow).unwrap();
     }
     hook_health(&data, "request", "").unwrap();
     hook_health(&data, "request_cancelled", "hook deadline before send").unwrap();
@@ -322,10 +326,15 @@ fn request_results_distinguish_received_validated_failed_and_cancelled_attempts(
     assert_eq!(result["request_failures"], 2);
     assert_eq!(result["request_cancelled"], 1);
     assert_eq!(
+        result["workflow_requests"],
+        json!({"review_patch":2,"review_report":1})
+    );
+    assert_eq!(
         result["errors"], 0,
         "request outcomes do not duplicate invocation errors"
     );
-    assert!(request_result(&data, false, true).is_err());
+    assert!(request_result(&data, false, true, None).is_err());
+    assert!(request_result(&data, false, false, Some("unrecognized")).is_err());
     assert_eq!(health(&data), result);
 }
 

@@ -204,6 +204,7 @@ fn request_failures_and_successes_are_joined_without_counting_requests_as_output
         &request_value,
         &connection,
         1.0,
+        None,
         |_| Ok(())
     )
     .is_err());
@@ -214,6 +215,7 @@ fn request_failures_and_successes_are_joined_without_counting_requests_as_output
         &request_value,
         &connection,
         1.0,
+        None,
         |_| Ok(())
     )
     .is_ok());

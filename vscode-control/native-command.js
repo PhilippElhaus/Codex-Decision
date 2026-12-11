@@ -42,11 +42,12 @@ function bundledCommands(controlRoot) {
 function providerProbe(command, directory) {
   return async ({ provider, custom_provider, credential, timeout_ms }, signal) => {
     try {
-      const response = await command("decision-hook", directory, () => ["--probe-provider"], {
+      const response = await command("decision-hook", directory,
+        scope => scope ? ["--probe-provider", "--data-dir", scope] : ["--probe-provider"], {
         input: JSON.stringify({ provider, custom_provider, credential, timeout_ms }), signal, timeout: timeout_ms,
       });
       if (response?.ok === true && typeof response.model === "string") return { ok: true, model: response.model };
-      if (response?.ok === false && /^DECISION_(?:INVALID_SETTINGS|KEY_INVALID|KEY_EXPIRED|TIMEOUT|NETWORK_ERROR|INVALID_RESPONSE|HTTP_\d{3})$/.test(response.reason)) {
+      if (response?.ok === false && /^DECISION_(?:CONFIG_ERROR|INVALID_SETTINGS|KEY_INVALID|KEY_EXPIRED|TIMEOUT|NETWORK_ERROR|INVALID_RESPONSE|HTTP_\d{3})$/.test(response.reason)) {
         return { ok: false, reason: response.reason };
       }
       return { ok: false, reason: "DECISION_INVALID_RESPONSE" };

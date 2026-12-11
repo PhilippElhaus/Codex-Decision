@@ -44,6 +44,12 @@ body:is(.vscode-light, .light) .batch-layout { --batch-keep: #895900; --batch-cu
 .empty:empty { display: none; }
 .empty-status { margin: 0; font-size: 12px; line-height: 1.4; }
 .totals-layout { padding: 10px 0; max-width: 720px; }
+.totals-layout h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
+.totals-uses { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 0 16px; margin: 0; }
+.totals-use { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--vscode-panel-border, #5556); font-size: 12px; }
+.totals-use dt { color: var(--vscode-descriptionForeground, #aaa); }
+.totals-use dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.totals-uses + .totals-metrics { margin-top: 12px; }
 .totals-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .totals-metric { padding: 6px 10px; border-left: 2px solid var(--vscode-panel-border, #5556); }
 .totals-metric dt { color: var(--vscode-descriptionForeground, #aaa); font-size: 12px; }

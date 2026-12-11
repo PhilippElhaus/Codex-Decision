@@ -488,7 +488,7 @@ function activate(context) {
     sessionDirectory: activeSessionDirectory, sessionId: () => active?.state.sessionId || null });
   const decisionPanel = new LatestDecisionProvider(context.extensionUri,
     activeSessionDirectory, () => Date.now(), (fault) => { if (active) active.state.panelFault = fault; },
-    assistance.triageCapturedFailure);
+    assistance.triageCapturedFailure, dataDirectory);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider(VIEW_ID, decisionPanel));
   context.subscriptions.push(decisionPanel);
   context.subscriptions.push(vscode.commands.registerCommand("codexDecision.showLatestDecision", () =>

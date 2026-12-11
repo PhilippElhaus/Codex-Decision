@@ -1,11 +1,11 @@
 # Install and verify
 
-Download the integrated VSIX from the [latest release](https://github.com/PhilippElhaus/Codex-Decision/releases/latest). Open the local Windows workspace or Remote WSL workspace that runs Codex. In **Extensions** (`Ctrl+Shift+X`), select **… → Install from VSIX…**, and choose `codex-decision-0.19.2.vsix`.
+Download the integrated VSIX from the [latest release](https://github.com/PhilippElhaus/Codex-Decision/releases/latest). Open the local Windows workspace or Remote WSL workspace that runs Codex. In **Extensions** (`Ctrl+Shift+X`), select **… → Install from VSIX…**, and choose `codex-decision-0.20.0.vsix`.
 
 If double-clicking the file opens **Visual Studio VSIX Installer**, close that installer and use the VS Code menu. You can also install from a terminal:
 
 ```bash
-code --install-extension codex-decision-0.19.2.vsix --force
+code --install-extension codex-decision-0.20.0.vsix --force
 ```
 
 This package contains Windows x86_64 and Linux x86_64 hooks, the skill, session controls, settings, and verified composer patch. Install in each workspace host where you use Codex. The bundled CLI installs the hook in each runtime. Remote WSL reuses an existing UNC data path for its own distribution and remembers automatic discovery separately from the Windows setting. Older Windows extension versions that use the former WSL launcher continue to follow that launcher setting. Activation updates an existing local plugin without changing its identity or data directory. A fresh install registers the bundled local marketplace. The installer preserves credentials, settings, session flags, saved originals, and Codex hook trust records. It rejects ambiguous plugin registrations instead of creating a duplicate hook.
@@ -28,7 +28,7 @@ For a CLI check, pass the affected window's working directory with `--cwd` and i
 decisionctl check-hook-trust --cwd /absolute/path/to/workspace --codex /absolute/path/to/codex
 ```
 
-A successful API connection test does not establish hook activity. When enabled, the composer also reflects current hook, version, configuration, and panel faults. A current hook error or version mismatch makes it red even if the API probe succeeds. A restored receipt from an older hook version is amber until a new local result verifies the installed version. A newer successful result or intentional skip clears an older hook-error indication. The composer and Decision panel show the selected thread's same request and skip counts and current hook-activity explanation.
+A successful API connection test does not establish hook activity. When enabled, the composer also reflects current hook, version, configuration, and panel faults. A current hook error or version mismatch makes it red even if the API probe succeeds. A restored receipt from an older hook version is amber until a new local result verifies the installed version. A newer successful result or intentional skip clears an older hook-error indication. The composer shows filtering requests and skips. The panel’s **Totals** tab also includes advisory calls and shows the number of calls by use.
 
 Check integration, hook trust, and the selected thread's enabled flag when no decisions appear. A normal local result produces a fresh hook-health record. Small, exact-source, sensitive, and unsupported outputs can skip intentionally. A classification keep already used an API request but produces no line judgments. The [measurement guide](../operations/measurement.md) separates these stages and reports the observed limits.
 
@@ -40,7 +40,7 @@ Build the integrated package with `./scripts/build_control.sh`. Generated packag
 
 ## Recover after a Codex update
 
-With automatic repair enabled, Decision watches the Codex extension directory. If VS Code restores part of a reviewed build, Decision uses the original file hashes and its rollback record to repair the composer. If an update installs an unfamiliar build, Decision checks for a stable Decision release that can support it. The hook remains available while that build awaits support.
+With automatic repair enabled, Decision watches the Codex extension directory. Startup and file events silently recheck a healthy patch. Decision offers a reload when it verifies that a patch needed repair and the repair completed, including in another window. If VS Code restores part of a reviewed build, Decision uses the original file hashes and its rollback record to repair the composer. If an update installs an unfamiliar build, Decision checks for a stable Decision release that can support it. The hook remains available while that build awaits support.
 
 1. Select **Reload Window** when Decision reports a repaired composer or an installed update.
 2. Run **Decision: Check Integration (May Install Hook)** to verify the patch and workspace hook trust. Review changed definitions in `/hooks` and start a new thread when prompted.

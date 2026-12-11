@@ -265,6 +265,23 @@ test("a verified UI patch reports modified hook trust and preserves panel repair
   } finally { extension.dispose(); }
 });
 
+test("a previously observed missing patch offers one reload only for the repaired host", async () => {
+  for (const replaceHost of [false, true]) {
+    const setup = fixture(["unpatched", "ready", "ready"]);
+    const extension = extensionFixture(setup);
+    try {
+      await extension.commands.get("codexDecision.checkIntegration")();
+      assert.deepEqual(extension.notifications[0].slice(1), ["Repair Integration"]);
+      if (replaceHost) setup.options.host.extensionPath += "-replacement";
+      await extension.integration.inspect(true, false);
+      await extension.integration.inspect(true, false);
+      const reloads = extension.notifications.filter(([, action]) => action === "Reload Window");
+      assert.equal(reloads.length, replaceHost ? 0 : 1);
+      assert.deepEqual(setup.actions(), ["status", "status", "status"]);
+    } finally { extension.dispose(); }
+  }
+});
+
 test("inconclusive hook checks and temporary MCP failures recover silently", async () => {
   for (const temporary of ["unknown", "unavailable", "mcp"]) {
     let checks = 0;
@@ -646,17 +663,20 @@ test("a host replaced during bootstrap repeats the same command against the sele
   } finally { extension.dispose(); }
 });
 
-test("in-place host file changes reconcile the bundle and dispose old watches", async () => {
-  const setup = fixture(["ready", "ready", "ready", "outdated", "updated", "ready"]);
+test("startup and in-place file events recheck quietly until the patch verifier observes a repair", async () => {
+  const conflict = patchError("Codex asset already exists: webview/assets/decision-control.js");
+  const setup = fixture(["ready", "ready", "unpatched", conflict, "ready", "ready", "outdated", "updated", "ready"]);
   setup.options.host.extensionUri = setup.options.host.extensionPath;
   const watchers = [];
   let installs = 0;
   const extension = extensionFixture(setup, () => { installs += 1; }, undefined, {
+    checkTrust: async () => "modified",
     configureVscode(vscode) {
       vscode.Uri = { joinPath: (base, ...parts) => path.win32.join(base, ...parts) };
       vscode.RelativePattern = class { constructor(base, pattern) { Object.assign(this, { base, pattern }); } };
       vscode.workspace.createFileSystemWatcher = pattern => {
-        const watcher = { pattern, onDidChange(fn) { this.change = fn; }, onDidCreate() {}, onDidDelete() {},
+        const watcher = { pattern, onDidChange(fn) { this.change = fn; }, onDidCreate(fn) { this.create = fn; },
+          onDidDelete(fn) { this.remove = fn; },
           dispose() { this.disposed = true; } };
         watchers.push(watcher);
         return watcher;
@@ -664,20 +684,26 @@ test("in-place host file changes reconcile the bundle and dispose old watches", 
     },
   });
   try {
-    await extension.integration.inspect(true, false);
     const hostWatcher = watchers.find(watcher => watcher.pattern.pattern === "extension.js");
+    hostWatcher.create();
+    await waitFor(() => extension.integration.integrationFault);
+    assert.match(extension.integration.integrationFault, /modified.*\/hooks/);
+    assert.deepEqual(extension.notifications, [], "a ready patch discovered at startup needs no reload");
+    hostWatcher.remove();
     hostWatcher.change();
+    await waitFor(() => setup.actions().length === 2);
+    assert.deepEqual(extension.notifications, [], "repeated events on verified files are silent");
     hostWatcher.change();
     await waitFor(() => extension.notifications.length === 1);
     assert.deepEqual(extension.notifications[0].slice(1), ["Reload Window"],
       "this window must reload a patch another window already repaired");
-    assert.equal(installs, 2);
-    hostWatcher.change();
-    await waitFor(() => setup.actions().length === 3);
-    assert.equal(extension.notifications.length, 1, "offer a reload only once for external changes");
+    assert.equal(installs, 3);
     hostWatcher.change();
     await waitFor(() => setup.actions().length === 6);
-    assert.deepEqual(setup.actions(), ["status", "status", "status", "status", "update", "status"]);
+    assert.equal(extension.notifications.length, 1, "offer a reload only once for external changes");
+    hostWatcher.change();
+    await waitFor(() => extension.notifications.length === 2);
+    assert.deepEqual(setup.actions(), ["status", "status", "status", "apply", "status", "status", "status", "update", "status"]);
     setup.options.host.extensionUri += "-new";
     extension.listeners.extensions();
     assert.ok(hostWatcher.disposed);
@@ -685,10 +711,10 @@ test("in-place host file changes reconcile the bundle and dispose old watches", 
     extension.settings.autoRepairIntegration = false;
     extension.listeners.config({ affectsConfiguration: () => true });
     assert.ok(watchers.every(watcher => watcher.disposed));
-    await waitFor(() => installs === 5);
+    await waitFor(() => installs === 6);
     hostWatcher.change();
     await new Promise(resolve => setTimeout(resolve, 550));
-    assert.equal(installs, 5, "a queued event from a disposed watcher must not schedule bootstrap");
+    assert.equal(installs, 6, "a queued event from a disposed watcher must not schedule bootstrap");
   } finally { extension.dispose(); }
   assert.ok(watchers.every(watcher => watcher.disposed));
 });

@@ -191,7 +191,7 @@ async function runIntegration({ host, controlRoot, dataDirectory, distro, backen
     if (action !== "apply" || error.patchFailure !== "asset-exists") throw error;
     const concurrent = await status();
     if (concurrent.status !== "ready") throw error;
-    return { ...concurrent, changed: false };
+    return { ...concurrent, changed: false, repairedByPeer: true };
   }
   const after = await status();
   if (after.status !== "ready") throw new Error("Decision integration repair did not pass verification");
@@ -256,8 +256,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
   let trustGeneration = 0;
   let integrationFault = null;
   let panelRestored = false;
-  let hostFilesChanged = false;
-  let reloadOffered = false;
+  let hostAwaitingRepair;
   const selectedHost = () => vscode.extensions.getExtension("openai.chatgpt");
   const configuration = () => vscode.workspace.getConfiguration("codexDecision");
   const automaticUi = () => configuration().get("autoRepairIntegration", true) !== false;
@@ -359,6 +358,12 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
           localAppData, repair, platform, run, io,
         }) : { status: "disabled", version: hostVersion, changed: false };
         if (disposed || result.status === "unsupported-platform") return result;
+        if (hostChanged()) return { status: "host-changed" };
+        // A watcher can report unchanged files at startup. Remember only a
+        // verified need for repair, including one another window completed.
+        if (result.changed || result.repairedByPeer || ["unpatched", "outdated"].includes(result.status)) {
+          hostAwaitingRepair = { path: hostPath, version: hostVersion };
+        }
         if (scope !== scopeGeneration) return { status: "rescheduled" };
         const hookTrust = await verifyTrust(installation);
         if (disposed) return;
@@ -385,12 +390,10 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
             report("Decision patch verification succeeded, but panel recovery failed; run Decision: Show Latest Decision.");
           }
         }
-        const peerReload = hostFilesChanged && !reloadOffered && result.status === "ready";
-        const needsReload = result.changed || peerReload;
-        if (needsReload) reloadOffered = true;
-        hostFilesChanged = false;
-        const patchNotice = result.changed ? "The Decision UI patch was repaired. Reload VS Code to activate it."
-          : peerReload ? "The Decision UI patch is verified. Reload VS Code to use the changed Codex files."
+        const needsReload = result.status === "ready" && hostAwaitingRepair?.path === hostPath &&
+          hostAwaitingRepair.version === hostVersion;
+        if (needsReload) hostAwaitingRepair = undefined;
+        const patchNotice = needsReload ? "The Decision UI patch was repaired. Reload VS Code to activate it."
           : !checkUi ? "Automatic Decision UI repair is disabled."
           : result.status === "ready" ? "The Decision UI patch is verified." : "The Decision UI patch needs repair.";
         const mcpNotice = mcpFault && !retrying ? " Decision MCP binding could not be verified. Run Decision: Repair Integration to retry." : "";
@@ -503,8 +506,7 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     if (root?.toString() === watchedRoot) return;
     for (const watcher of watchers.splice(0)) watcher.dispose();
     watchedRoot = root?.toString();
-    hostFilesChanged = false;
-    reloadOffered = false;
+    hostAwaitingRepair = undefined;
     if (!root || !vscode.workspace.createFileSystemWatcher || !vscode.RelativePattern) return;
     try {
       for (const [parts, pattern] of [
@@ -514,12 +516,8 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
         const base = parts.length ? vscode.Uri.joinPath(root, ...parts) : root;
         const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, pattern));
         watchers.push(watcher);
-        const changed = uri => {
-          if (!automaticUi()) return;
-          if (pattern === "extension.js" || pattern === "index.html" || /\/decision-(?:control\.js|settings\.js|icon\.png)$/.test(uri?.path)) {
-            hostFilesChanged = true;
-          }
-          schedule();
+        const changed = () => {
+          if (automaticUi() && watchedRoot === root.toString()) schedule();
         };
         watcher.onDidChange(changed);
         watcher.onDidCreate(changed);

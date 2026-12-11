@@ -306,6 +306,11 @@ fn mcp_ranking_round_trip_preserves_originals_and_contains_no_protocol_noise() {
         args["candidates"][0]["text"]
     );
     assert!(!root.path().join("logs/hook-health.json").exists());
+    let health: Value = serde_json::from_slice(
+        &fs::read(root.path().join("assistance/logs/hook-health.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(health["workflow_requests"], json!({"rank_context":1}));
     assert_eq!(
         provider.join().unwrap()["input"][0]["content"][1]["type"],
         "input_json"
@@ -371,6 +376,10 @@ fn stop_continues_a_contradicted_claim_once_and_never_counts_review_as_filtering
     let health: Value =
         serde_json::from_slice(&fs::read(scoped.join("logs/hook-health.json")).unwrap()).unwrap();
     assert_eq!(health["api_requests"], 0);
+    let advisory: Value =
+        serde_json::from_slice(&fs::read(scoped.join("assistance/logs/hook-health.json")).unwrap())
+            .unwrap();
+    assert_eq!(advisory["workflow_requests"], json!({"review_report":1}));
 }
 #[path = "assistance_process/failed_test.rs"]
 mod failed_test;

@@ -1057,6 +1057,8 @@
         "global settings open from the home view");
       check(settingsScreen.querySelector("#codex-decision-settings-panel h2").textContent === "All sessions",
         "settings totals cover all sessions");
+      check(settingsScreen.querySelector("#codex-decision-settings-lifetime-calls").nextElementSibling.firstChild.textContent === "Filtering requests",
+        "settings identifies the output-filtering request total");
       settingsScreen.querySelector('button[aria-label="General"]').click();
       settingsScreen.querySelector('button[aria-label="Voice"]').closest(".settings-item").remove();
       const generalContent = document.createElement("main");

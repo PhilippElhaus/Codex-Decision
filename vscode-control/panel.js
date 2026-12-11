@@ -11,9 +11,11 @@ const PERCENT_FADE_MS = 180;
 const MIN_DISPLAY_MS = BAR_FILL_MS + PERCENT_FADE_MS + MIN_SETTLED_MS;
 
 class LatestDecisionProvider {
-  constructor(extensionUri, dataDirectory, now = () => Date.now(), onFault = () => {}, triageFailure = null) {
+  constructor(extensionUri, dataDirectory, now = () => Date.now(), onFault = () => {}, triageFailure = null,
+    installationDirectory = () => null) {
     this.extensionUri = extensionUri;
     this.dataDirectory = dataDirectory;
+    this.installationDirectory = installationDirectory;
     this.now = now;
     this.onFault = onFault;
     this.triageFailure = triageFailure;
@@ -29,6 +31,7 @@ class LatestDecisionProvider {
     this.lastDecisionId = null;
     this.nextDecisionAt = 0;
     this.directory = undefined;
+    this.unscopedDirectory = null;
     this.generation = 0;
     this.awaitingReady = false;
   }
@@ -115,14 +118,19 @@ class LatestDecisionProvider {
   async refresh() {
     if (!this.view?.visible || this.awaitingReady) return;
     let directory;
+    let unscopedDirectory = null;
     let directoryFault = false;
-    try { directory = this.dataDirectory(); }
+    try {
+      directory = this.dataDirectory();
+      if (!directory) unscopedDirectory = this.installationDirectory();
+    }
     catch {
       directoryFault = true;
       directory = null;
     }
-    if (directory !== this.directory) {
+    if (directory !== this.directory || unscopedDirectory !== this.unscopedDirectory) {
       this.directory = directory;
+      this.unscopedDirectory = unscopedDirectory;
       this.generation += 1;
       this.cache = {};
       this.displayedFailureId = null;
@@ -137,7 +145,9 @@ class LatestDecisionProvider {
     const view = this.view;
     const current = () => {
       if (generation !== this.generation || view !== this.view) return false;
-      try { return directory === this.dataDirectory(); }
+      try {
+        return directory === this.dataDirectory() && (Boolean(directory) || unscopedDirectory === this.installationDirectory());
+      }
       catch { return directoryFault; }
     };
     const task = (async () => {
@@ -149,7 +159,7 @@ class LatestDecisionProvider {
         const refreshDecision = this.now() >= this.nextDecisionAt;
         const [decision, activity] = await Promise.all([
           directory ? refreshDecision ? readLatestPanelDecision(directory, this.cache) : this.displayedDecision : null,
-          directory ? readPanelActivity(directory, this.cache) : null,
+          directory || unscopedDirectory ? readPanelActivity(directory || unscopedDirectory, this.cache, !directory) : null,
         ]);
         if (!current()) return;
         if (activity?.triageFailure) {
@@ -166,7 +176,9 @@ class LatestDecisionProvider {
         if (!current()) return;
         this.onFault("Latest Decision decision could not be read");
         const activity = directory ? { unavailable: true, calls: null,
-          message: "Saved activity could not be read for this thread." } : null;
+          message: "Saved activity could not be read for this thread." } :
+          unscopedDirectory || directoryFault ? { installation: true, unavailable: true, calls: null,
+            message: "Saved installation activity could not be read." } : null;
         message = { type: "decision", decision: null, ...(activity ? { activity } : {}) };
         serialized = JSON.stringify(null);
         activitySerialized = JSON.stringify(activity);

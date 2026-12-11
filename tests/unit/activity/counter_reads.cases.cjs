@@ -18,6 +18,12 @@ test("activity maps reject malformed counters and restore bounded retained histo
       await assert.rejects(readSessionActivity(directory), skip_counts.small === -1 ?
         /Invalid Decision unsigned counter token/ : /Invalid Decision skip counts/);
     }
+    for (const workflow_requests of [{ unknown: 1 }, { review_patch: 2 }]) {
+      await fs.writeFile(path.join(logs, "hook-health.json"), JSON.stringify({
+        ...health, responses_validated: 1, workflow_requests,
+      }));
+      await assert.rejects(readHookHealth(directory), /Invalid Decision workflow requests/);
+    }
     await fs.writeFile(path.join(logs, "hook-health.json"), JSON.stringify({ ...health, errors: -1 }));
     await assert.rejects(readHookHealth(directory), /Invalid Decision unsigned counter token/);
     await fs.writeFile(path.join(logs, "hook-health.json"), JSON.stringify(health));

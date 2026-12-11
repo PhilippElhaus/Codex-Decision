@@ -91,6 +91,7 @@ pub(super) fn judge_with_config(
         &prepared.request,
         &connection,
         config.timeout.min(10.0),
+        Some(&prepared.workflow),
         |r| prepared.finish(r),
     )
     .map_err(|e| e.reason);

@@ -33,9 +33,10 @@
       totals:{seen:1,judged:0,kept:1,omitted:0,protected:1,unjudged:0,requests:1}};
     // Older panel messages can contain diagnostics and private captures. Neither belongs in the displayed totals.
     const activityA = {calls:9,skipped:144,totals:{completed:3,replaced:2,linesActuallyOmitted:70,
+      callsByUse:{filtering:4,rank_context:2,review_patch:1,completion:1,unclassified:1},
       responsesReceived:8,requestFailures:1,candidates:1,skipCounts:{small:144}},
       rawSkips:{enabled:true,scope:1,entries:[{id:"old",response_json:"private synthetic skipped payload"}]}};
-    const activityB = {calls:1,skipped:30,totals:{completed:1,replaced:0,linesActuallyOmitted:0}};
+    const activityB = {calls:1,skipped:30,totals:{completed:1,replaced:0,linesActuallyOmitted:0,callsByUse:{filtering:1}}};
     const noSkipped = () => !app.querySelector("input[type=checkbox],.raw-skips,.totals-reasons") &&
       !/skipped output|private synthetic skipped payload/i.test(app.textContent);
 
@@ -44,12 +45,13 @@
     send(decision, activityA);
     select("totals");
     report.persistedMode = saved.panelMode === "totals";
-    report.conciseTotals = labels() === "Outputs evaluated|Outputs shortened|Lines removed" &&
+    report.conciseTotals = labels() === "Output filtering|Context ranking|Patch review|Completion review|Unclassified assistance|Outputs evaluated|Outputs shortened|Lines removed" &&
+      metric("filtering") === "4" && metric("rank_context") === "2" && metric("completion") === "1" &&
       header() === "9 API calls" && metric("completed") === "3" && metric("replaced") === "2" &&
       metric("linesActuallyOmitted") === "70" && noSkipped();
     send(decision, activityB);
     report.switchToB = header() === "1 API call" && metric("completed") === "1" &&
-      metric("replaced") === "0" && metric("linesActuallyOmitted") === "0";
+      metric("replaced") === "0" && metric("linesActuallyOmitted") === "0" && !metric("rank_context");
     select("latest");
     const retainedRow = app.querySelector(".batch-row");
     update({...activityB,skipped:31,hookActivity:{kind:"skip",message:"Output too short to check."}});
@@ -72,26 +74,36 @@
     send(decision, activityA);
     report.returnToA = header() === "9 API calls" && metric("completed") === "3";
     app.querySelector('[data-panel-mode="totals"]').focus();
-    update({...activityA,calls:10,totals:{...activityA.totals,completed:4,replaced:3,linesActuallyOmitted:80}});
+    update({...activityA,calls:10,totals:{...activityA.totals,completed:4,replaced:3,linesActuallyOmitted:80,
+      callsByUse:{...activityA.totals.callsByUse,filtering:5}}});
     report.tabFocusPreserved = document.activeElement === app.querySelector('[data-panel-mode="totals"]');
     report.liveUpdates = header() === "10 API calls" && metric("completed") === "4" &&
       metric("replaced") === "3" && metric("linesActuallyOmitted") === "80" && fits();
 
     app.style.maxWidth = "360px";
     const largest = Number.MAX_SAFE_INTEGER;
-    update({calls:largest,totals:{completed:largest,replaced:largest,linesActuallyOmitted:largest}});
+    update({calls:largest,totals:{completed:largest,replaced:largest,linesActuallyOmitted:largest,callsByUse:{filtering:largest}}});
     report.largeCounters = metric("linesActuallyOmitted") === "9,007,199,254,740,991" &&
       app.getBoundingClientRect().width <= 360 && fits();
     app.style.maxWidth = "";
-    send(null,{calls:4,totals:{completed:3,linesActuallyOmitted:null,partialCounters:["calls","completed"]}});
+    send(null,{calls:4,totals:{completed:3,linesActuallyOmitted:null,callsByUse:{filtering:3,unclassified:1},
+      partialCounters:["calls","completed","filtering"]}});
     report.partialHistory = header() === "≥4 API calls" && metric("completed") === "≥3" &&
-      metric("replaced") === "—" && metric("linesActuallyOmitted") === "—";
+      metric("replaced") === "—" && metric("linesActuallyOmitted") === "—" && metric("filtering") === "≥3";
     send(null,{calls:null,unavailable:true,message:"Saved activity could not be read for this thread."});
     report.unreadable = !app.querySelector("[data-metric]") && app.textContent.includes("Saved activity could not be read for this thread.");
     send(null,activityB);
     report.recovered = header() === "1 API call" && metric("completed") === "1";
     send(null,null);
     report.noThread = !app.querySelector("[data-metric]") && app.textContent.includes("Select a Codex thread to see its activity.") && noSkipped();
+    send(null,{installation:true,calls:3,totals:{callsByUse:{connection_check:2,triage_failure:1}}},3);
+    report.unscopedUsage = header() === "3 API calls" && app.querySelector(".batch-title").textContent === "Installation · outside threads" &&
+      labels() === "Failure triage|Connection checks" && metric("connection_check") === "2";
+    select("latest");
+    report.unscopedLatest = app.querySelector(".activity-counts").hidden && app.textContent.includes("Select a Codex thread to see its activity.");
+    select("totals");
+    send(null,{installation:true,calls:0,totals:{callsByUse:{filtering:0}}},3);
+    report.noUnscopedCalls = header() === "0 API calls" && app.textContent.includes("No API calls recorded outside threads.") && !metric("filtering");
 
     document.body.dataset.result = JSON.stringify(report);
     document.title = Object.values(report).every(Boolean) ? "DECISION_TOTALS_READY" : "DECISION_TOTALS_FAILED";
