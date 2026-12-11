@@ -1,6 +1,6 @@
 {
   "name": "codex-decision",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "description": "Tool output filtering, requirement and patch checks, evidence handoffs, and interrupted-operation recovery.",
   "author": {
     "name": "Philipp Elhaus",
