@@ -290,7 +290,7 @@ fn command_batch_originals_save_the_complete_typed_transport_and_roll_back_toget
         {"i":1,"status":"fulfilled","value":duplicate(&payload(output))}]);
     let event = code_event(&batch);
     let source = response_text(&event).unwrap();
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::tests::private_fixture();
     let path = root.path().join("synthetic-original.txt");
     let typed = path.with_extension("json");
     {

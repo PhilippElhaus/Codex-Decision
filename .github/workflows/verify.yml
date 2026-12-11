@@ -26,8 +26,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component clippy
       - name: Test native Windows runtime
         run: cargo test --locked -p codex-decision --lib --test ctl_process --test windows_process --test custom_providers --test assistance_process
-      - name: Test native CLI, publication readers, and patch lifecycle
-        run: cargo test --locked -p codex-decision --bin decisionctl
+      - name: Test native hook, CLI, publication readers, and patch lifecycle
+        run: cargo test --locked -p codex-decision --bin decision-hook --bin decisionctl
       - name: Lint native Windows runtime and test targets
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test native installation, activity, and private records
@@ -87,9 +87,9 @@ jobs:
           umask 077
           cargo test --locked -p codex-decision --bin decision-hook telemetry::usage::tests
           cargo test --locked -p codex-decision --bin decision-hook api::tests::response::request_failures_and_successes_are_joined_without_counting_requests_as_outputs
-      - run: node scripts/dummy_matrix.cjs --hook .cache/cargo/debug/decision-hook --jobs 2 --out .local/quality/dummy-ci
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked -p codex-decision --profile verification
+      - run: node scripts/dummy_matrix.cjs --hook .cache/cargo/verification/decision-hook --jobs 2 --out .local/quality/dummy-ci
       - run: node scripts/pipeline_interrupt.cjs --hook .cache/cargo/verification/decision-hook --out .local/quality/pipeline-ci-interrupt
       - run: node scripts/pipeline_stage_interrupt.cjs --hook .cache/cargo/verification/decision-hook --require-recovered --out .local/quality/pipeline-ci-staged-retry
       - run: node scripts/pipeline_stage_interrupt.cjs --hook .cache/cargo/verification/decision-hook --concurrent-rollback --out .local/quality/pipeline-ci-staged-rollback

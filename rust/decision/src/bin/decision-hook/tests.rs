@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn private_fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    codex_decision::windows::secure_directory(root.path()).unwrap();
+    root
+}
+
 #[test]
 fn request_attempts_survive_failure_without_publishing_completion_stats() {
     let root = tempfile::tempdir().unwrap();
@@ -40,7 +47,7 @@ fn delimited_credential_fields_are_sensitive_before_any_request() {
 
 #[test]
 fn duplicate_settings_cannot_override_an_explicit_off_flag_or_cutoff() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_fixture();
     fs::write(
         root.path().join("config.json"),
         r#"{"schema_version":4,"enabled":false,"enabled":true,"mode":"replace","relevance_policy":{"relevant_max":5}}"#,
@@ -60,7 +67,7 @@ fn duplicate_settings_cannot_override_an_explicit_off_flag_or_cutoff() {
 
 #[test]
 fn old_or_unknown_config_never_looks_disabled() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = private_fixture();
     for value in [
         json!({"enabled":true}),
         json!({"schema_version":1,"enabled":true}),
@@ -76,7 +83,7 @@ fn old_or_unknown_config_never_looks_disabled() {
 
 #[test]
 fn malformed_optional_settings_do_not_fall_back_to_defaults() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = private_fixture();
     let baseline = json!({"schema_version":2,"enabled":true,"test_build_enabled":false,
         "search_listing_enabled":false,"mode":"replace",
         "line_policy":{"output":{},"test_build":{},"search_listing":{}}});
@@ -101,7 +108,7 @@ fn malformed_optional_settings_do_not_fall_back_to_defaults() {
 
 #[test]
 fn shared_settings_override_session_behavior_without_changing_route_selection() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = private_fixture();
     let baseline = json!({"schema_version":2,"enabled":true,"test_build_enabled":false,
         "search_listing_enabled":true,"mode":"replace",
         "line_policy":{"output":{},"test_build":{},"search_listing":{}}});
@@ -273,7 +280,7 @@ fn ancestor_links_and_contended_log_locks_fail_within_a_bound() {
 
 #[test]
 fn corrupt_stats_are_reported_instead_of_reset() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = private_fixture();
     let path = directory.path().join("stats.json");
     assert_eq!(load_stats(&path).unwrap(), json!({}));
     for invalid in ["{broken", "[]", "{\"calls\":-1}", "{\"calls\":\"one\"}"] {
@@ -286,7 +293,7 @@ fn corrupt_stats_are_reported_instead_of_reset() {
 
 #[test]
 fn private_reads_enforce_the_bound_and_do_not_wait_on_special_files() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_fixture();
     let path = root.path().join("state.json");
     assert!(private_backup(&path, 4).unwrap().is_none());
     fs::write(&path, b"1234").unwrap();

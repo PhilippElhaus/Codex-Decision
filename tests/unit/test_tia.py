@@ -82,6 +82,15 @@ class FunctionSelectionTests(unittest.TestCase):
         current = self.change("}\nfunction second", "}\nconst imported = dynamic();\nfunction second")
         self.assertEqual(TIA.select("node", self.baseline, current)["mode"], "full")
 
+    def test_node_test_declaration_changes_do_not_use_old_names(self):
+        name = "tests/unit/example.test.cjs"
+        source = 'test("old name", () => {\n  assert.ok(true);\n});\n'
+        before = {name: {"hash": "old", "text": source}}
+        after = {name: {"hash": "new", "text": source.replace("old name", "new name")}}
+        baseline = {**self.baseline, "files": before, "functions": {name: [[1, 3]]},
+                    "tests": [{"id": name + "::old name", "spans": {name: [[1, 3]]}}]}
+        self.assertEqual(TIA.select("node", baseline, after)["mode"], "full")
+
     def test_unchanged_source_can_skip_and_documentation_still_runs_python(self):
         self.assertEqual(TIA.select("node", self.baseline, self.files)["tests"], [])
         current = {**self.files, "docs/README.md": {"hash": "new"}}

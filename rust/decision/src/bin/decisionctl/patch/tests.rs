@@ -1,6 +1,26 @@
 use super::bridge::{image_bridge, marketplace_bridge, Bridges};
 use super::lifecycle::{apply, restore, update};
 use super::*;
+use std::io::Write;
+use std::process::{Output, Stdio};
+
+fn run_node(script: &str) -> Output {
+    // Keep multiline JavaScript out of the platform shell's argument parser.
+    let mut child = Command::new("node")
+        .args(["--input-type=commonjs", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
 
 #[test]
 fn pinned_patch_applies_updates_rejects_tampering_and_restores() {
@@ -157,7 +177,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 _ => "JG",
             };
             let script = format!("let window={{dispatchEvent:()=>{{}}}};let document={{documentElement:{{dataset:{{codexDecisionSessionId:'stale'}}}}}};let pathname={};{bindings}{fragment}{function}();process.stdout.write(JSON.stringify(document.documentElement.dataset));", json!(pathname));
-            let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+            let output = run_node(&script);
             assert!(
                 output.status.success(),
                 "{}",
@@ -177,7 +197,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "viewId":"first-route","sourceId":"first-renderer","visible":true,
                 "focused":false,"sessionId":"restored-thread","expectsLocalSession":true});
         let script = format!("let captured=[],handler=null,identities=0;let e={{onDidReceiveMessage(f){{handler=f;return {{}}}},postMessage(){{}}}},require=name=>{{if(name==='node:crypto')return {{randomUUID(){{identities++;return 'canonical-host-source'}}}};if(name==='vscode')return {{commands:{{executeCommand(_,payload){{captured.push(payload);return Promise.resolve({{}})}}}}}};throw Error('unexpected module: '+name)}},s={{markMessageReceived(){{}}}};{host}{{}} }});let message={message};handler(message);handler({{...message,viewId:'reloaded-route',sourceId:'new-renderer'}});setTimeout(()=>process.stdout.write(JSON.stringify({{captured,identities}})),0);");
-        let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+        let output = run_node(&script);
         assert!(
             output.status.success(),
             "{}",
@@ -240,7 +260,7 @@ setImmediate(() => {{
 }});
 "#
         );
-        let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+        let output = run_node(&script);
         assert!(
             output.status.success(),
             "{}",
@@ -279,7 +299,7 @@ fn wsl_bridges_rewrite_only_owned_paths() {
         ("/tmp/other.png".to_owned(), false),
     ] {
         let script = format!("let o={};{image}process.stdout.write(o);", json!(incoming));
-        let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+        let output = run_node(&script);
         assert!(
             output.status.success(),
             "{}",
@@ -301,7 +321,7 @@ fn wsl_bridges_rewrite_only_owned_paths() {
         let script = format!(
             "let u={message};{fragment}process.stdout.write(u.request.params.marketplacePath);"
         );
-        let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+        let output = run_node(&script);
         assert!(
             output.status.success(),
             "{}",
@@ -359,7 +379,7 @@ fn marketplace_alias_accepts_standard_dotted_wsl_distribution_names() {
     let script = format!(
         "let u={message};{fragment}process.stdout.write(u.request.params.marketplacePath);"
     );
-    let output = Command::new("node").arg("-e").arg(script).output().unwrap();
+    let output = run_node(&script);
     assert!(
         output.status.success(),
         "{}",

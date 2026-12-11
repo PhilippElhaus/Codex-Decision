@@ -43,7 +43,7 @@ Selection maps changed lines to the smallest recorded containing function and se
 
 ## Full-suite fallback
 
-Missing, corrupt, incompatible, or incomplete coverage runs the full relevant suite. Added/deleted files, module-level changes, unmapped functions, fixtures, configuration, generated assets, and cross-language changes also run complete suites. A failed collection cannot overwrite a successful baseline.
+Missing, corrupt, incompatible, or incomplete coverage runs the full relevant suite. Added/deleted files, module-level changes, unmapped functions, fixtures, configuration, generated assets, and cross-language changes also run complete suites. Changes to Node test declarations or helpers run the full Node suite because the recorded test names may no longer match. A failed collection cannot overwrite a successful baseline.
 
 Cargo integration targets always accompany selected Rust unit cases because child processes can clear instrumentation settings. Browser, provider-failure, interruption/publication, native Windows, and production-package checks retain their complete CI boundaries. Documentation changes still reach Python's link and package checks.
 

@@ -101,9 +101,11 @@ def source_family(family, name):
     if family == "rust":
         return name.startswith("rust/decision/") and name.endswith(".rs")
     if family == "node":
-        return (name.startswith(("vscode-control/", "scripts/", "tests/"))
+        # A changed test declaration can invalidate a recorded identity.
+        # Node reports success even when a name filter matches no cases.
+        return (name.startswith(("vscode-control/", "scripts/"))
                 and name.endswith((".js", ".cjs"))
-                and not name.startswith(("vscode-control/webview/", "tests/fixtures/")))
+                and not name.startswith("vscode-control/webview/"))
     return name.startswith(("scripts/", "vscode-control/", "tests/")) and name.endswith(".py")
 
 

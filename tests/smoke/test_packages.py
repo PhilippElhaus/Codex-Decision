@@ -166,6 +166,7 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Windows x86_64"):
                 verify_plugin(archive(), root)
 
+    @unittest.skipUnless(os.name == "posix", "submission entry point requires a POSIX shell")
     def test_submission_rejects_unsupported_host_before_cargo(self):
         # Some Lab data mounts are noexec. Keep this executable fixture in an
         # explicitly selected build cache there, without moving payload data.

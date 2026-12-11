@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn tail_reads_keep_exact_bytes_with_a_fixed_memory_bound() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::tests::private_fixture();
     let path = root.path().join("events.jsonl");
     for limit in [1, 64, 1024] {
         let bytes = "状态🌍\r\n".repeat(400);

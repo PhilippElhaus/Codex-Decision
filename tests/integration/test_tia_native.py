@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,11 @@ SPEC.loader.exec_module(TIA)
 
 
 class NativeFunctionCoverageTests(unittest.TestCase):
+    def run_selected(self, cases):
+        return subprocess.run([sys.executable, "-B", "-c",
+                               "import json, sys; from node import run_selected; run_selected(json.loads(sys.argv[1]))",
+                               json.dumps(cases)], cwd=ROOT / "scripts/tia", capture_output=True, text=True)
+
     def test_v8_function_evidence_and_native_name_filter_agree(self):
         with tempfile.TemporaryDirectory(prefix="decision-tia-native-") as directory:
             root = Path(directory)
@@ -43,9 +49,23 @@ class NativeFunctionCoverageTests(unittest.TestCase):
                 plan = TIA.select("node", baseline, after)
             self.assertEqual(plan["mode"], "selected")
             self.assertEqual([t["name"] for t in plan["tests"]], ["wire", "inspect"])
-            result = subprocess.run(["node", "--test", "--test-reporter=tap", "--test-name-pattern=^(wire|inspect)$",
-                                     str(entry)], check=True, capture_output=True, text=True)
-            self.assertIn("# pass 2", result.stdout)
+            result = self.run_selected(plan["tests"])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertRegex(result.stdout, r"\bpass 2\b")
+
+    def test_selected_parent_preserves_nested_failures_but_excludes_name_prefixes(self):
+        with tempfile.TemporaryDirectory(prefix="decision-tia-names-") as directory:
+            entry = Path(directory) / "names.test.cjs"
+            entry.write_text('const test = require("node:test");\n'
+                             'test("parent (1)", async t => {\n'
+                             '  await t.test("nested", () => { throw Error("nested failed"); });\n'
+                             '});\n'
+                             'test("parent (1) neighbour", () => { throw Error("unselected ran"); });\n',
+                             encoding="utf-8")
+            result = self.run_selected([{"file": str(entry), "name": "parent (1)"}])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("nested failed", result.stdout)
+            self.assertNotIn("unselected ran", result.stdout)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ async function main() {
   const known = new Set(["--jobs", "--providers", "--hook", "--out"]);
   for (let index = 2; index < process.argv.length; index += 2) {
     const flag = process.argv[index], value = process.argv[index + 1];
-    if (!known.has(flag) || !value) throw new Error("Use --hook <debug-hook> --out <new-directory> [--jobs 1..4] [--providers openai,typesafe]");
+    if (!known.has(flag) || !value) throw new Error("Use --hook <verification-or-debug-hook> --out <new-directory> [--jobs 1..4] [--providers openai,typesafe]");
     options[flag.slice(2)] = flag === "--jobs" ? Number(value) : flag === "--providers" ? value.split(",") : value;
   }
   if (!Number.isInteger(options.jobs) || options.jobs < 1 || options.jobs > 4 ||
@@ -22,7 +22,7 @@ async function main() {
       options.providers.some(provider => !["openai", "typesafe"].includes(provider))) throw new Error("Invalid matrix limits");
   const hook = path.resolve(options.hook), out = path.resolve(options.out);
   const details = await fs.lstat(hook);
-  if (!details.isFile() || details.isSymbolicLink()) throw new Error("The debug hook must be a regular file");
+  if (!details.isFile() || details.isSymbolicLink()) throw new Error("The hook must be a regular file");
   await fs.mkdir(path.dirname(out), { recursive: true });
   await fs.mkdir(out, { mode: 0o700 });
   const jobs = options.providers.flatMap(provider => SPLITS.map(split => ({ provider, split })));

@@ -139,6 +139,9 @@ fn fixture_server_during(
                 Err(error) => panic!("synthetic provider did not receive its request: {error}"),
             }
         };
+        // Windows can inherit the listener's nonblocking mode on an accepted socket.
+        // The request reader needs blocking reads with a bounded timeout.
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -146,7 +149,11 @@ fn fixture_server_during(
         let mut length = 0;
         loop {
             let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
+            assert_ne!(
+                reader.read_line(&mut line).unwrap(),
+                0,
+                "incomplete request headers"
+            );
             if line == "\r\n" {
                 break;
             }

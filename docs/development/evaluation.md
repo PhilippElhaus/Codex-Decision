@@ -8,7 +8,8 @@ Use [browser checks](browser.md) for screenshots and UI validation.
 
 ```bash
 # All seven splits and one complete fault suite for each provider:
-node scripts/dummy_matrix.cjs --hook <debug-hook> --jobs 2 --out .local/quality/dummy-matrix
+cargo build --locked -p codex-decision --profile verification
+node scripts/dummy_matrix.cjs --hook .cache/cargo/verification/decision-hook --jobs 2 --out .local/quality/dummy-matrix
 # Individual splits or bounded live checks:
 node scripts/two_stage_quality.cjs --out .local/two-stage/offline
 node scripts/two_stage_quality.cjs --holdout --skip-faults --out .local/two-stage/offline-holdout
@@ -62,6 +63,8 @@ must be new so an earlier report cannot mask a failed process. Both providers
 run the holdout, batching, and precision splits in CI; the identical fault cases
 run once per provider in the base split. `summary.json` records the complete
 matrix, case count, request count, evidence loss, failures, and wall time.
+CI uses the verification profile to keep the large batching cases within the
+same hook deadline without relaxing any assertions.
 
 The interruption check kills the real debug hook after its first relevance
 snapshot. It verifies that no completed receipt, replacement event, stats, or

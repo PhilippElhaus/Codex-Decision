@@ -34,10 +34,11 @@ def run_selected(tests):
     grouped = {}
     for test in tests:
         grouped.setdefault(test["file"], []).append(test["name"])
+    # Pass arbitrary test names to Node itself, not a platform shell shim.
+    executable = command(["node", "-p", "process.execPath"], capture_output=True,
+                         encoding="utf-8").stdout.strip()
     for entry, names in grouped.items():
-        if not all(names):
-            command(["node", "--test", entry])
-            continue
-        # A parent match includes its nested lifecycle. Escape names as literals.
-        pattern = "^(?:" + "|".join(re.escape(name) for name in names) + ")(?:$| )"
-        command(["node", "--test", f"--test-name-pattern={pattern}", entry])
+        # The runner includes descendants of an exact parent match. A prefix
+        # match would also include unrelated cases that share the same words.
+        filters = [f"--test-name-pattern=^{re.escape(name)}$" for name in names] if all(names) else []
+        command([executable, "--test", *filters, entry])
