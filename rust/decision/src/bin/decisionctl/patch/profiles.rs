@@ -130,6 +130,26 @@ const NOVEMBER_23: Profile = Profile {
     route_anchor: "function kJ(){return tJ(OJ(),`useLocation() may be used only in the context of a <Router> component.`),RJ.useContext(dY).location}",
 };
 
+// Rspack loads the router and image helpers from separate async chunks.
+// Hook the application router, never a router inside an embedded script.
+const DECEMBER_9: Profile = Profile {
+    version: "26.1209.32027",
+    image: "webview/assets/async/545142.39c740fd11.js",
+    route: "webview/assets/async/253394.e0dea74ef9.js",
+    index_anchor: "<script type=\"module\" src=\"./assets/883398.12d9a6e686.js\"></script>",
+    image_anchor: "let o=(0,s.IY)(e);if(null==o)return null;try{let e={path:o,hostId:t,conversationId:a,environmentId:i}",
+    route_anchor: "function ty(){return w(tg(),\"useLocation() may be used only in the context of a <Router> component.\"),u.useContext(th).location}",
+};
+
+const DECEMBER_15: Profile = Profile {
+    version: "26.1215.22330",
+    image: "webview/assets/async/381003.37239bdf01.js",
+    route: "webview/assets/async/261412.ccc8692b54.js",
+    index_anchor: "<script type=\"module\" src=\"./assets/883398.ea23aa2318.js\"></script>",
+    image_anchor: "let o=s.I(e);if(null==o)return null;try{let e={path:o,hostId:t,conversationId:i,environmentId:a}",
+    route_anchor: "function ty(){return R(tg(),\"useLocation() may be used only in the context of a <Router> component.\"),c.useContext(th).location}",
+};
+
 pub(super) fn host_fragment(
     fragment: String,
     profile: Profile,
@@ -142,6 +162,10 @@ pub(super) fn host_fragment(
         "26.1117.31558" | "26.1123.101703" => (
             "let a=t.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=t.onDidReceiveMessage(l=>{{const u=l,e=t;",
+        ),
+        "26.1209.32027" | "26.1215.22330" => (
+            "let a=r.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
+            "let a=r.onDidReceiveMessage(l=>{{const u=l,e=r;",
         ),
         _ => return Ok((HOST_ANCHOR, fragment)),
     };
@@ -168,11 +192,55 @@ pub(super) const VERSIONS: &[&str] = &[
     NOVEMBER_11.version,
     NOVEMBER_17.version,
     NOVEMBER_23.version,
+    DECEMBER_9.version,
+    DECEMBER_15.version,
 ];
 
 pub(super) fn spec(version: &str) -> Result<Spec, String> {
     let (profile, hashes) = match version {
         VERSION => (LEGACY, ORIGINAL),
+        "26.1209.32027" => (
+            DECEMBER_9,
+            [
+                (
+                    HOST,
+                    "7bc09b5214230a0f601a08e2eadc4bf3c1a1dbd4ee581a34d59a6080cc9fb485",
+                ),
+                (
+                    INDEX,
+                    "bc525c37762fe41f7b995f5f762359b1e5f648abf2d0869b9fa73592b32142bb",
+                ),
+                (
+                    IMAGE,
+                    "e269ab7714821767dcd851f58133978a4c19d094b29dccfddfde71627a0bd2ee",
+                ),
+                (
+                    ROUTE,
+                    "15995b67e7c306ebc53353d99a14511a95db5dce4a788f4992fc471cf9d38a4d",
+                ),
+            ],
+        ),
+        "26.1215.22330" => (
+            DECEMBER_15,
+            [
+                (
+                    HOST,
+                    "6359e39053a1a6973c0dd8dda7113ef8346b7418cb688187efb0d303363697c9",
+                ),
+                (
+                    INDEX,
+                    "28b547a9020ac6dd6f5384409626662599169ef866d4a38aa924d1d90a572238",
+                ),
+                (
+                    IMAGE,
+                    "cefe37bca1b94564fb640f4526d3e7c1d6350a083eb74c3979bc3b6859df68f6",
+                ),
+                (
+                    ROUTE,
+                    "a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc",
+                ),
+            ],
+        ),
         "26.1123.101703" => (
             NOVEMBER_23,
             [
@@ -443,7 +511,11 @@ pub(super) fn route_fragment(source: String, profile: Profile) -> String {
         return source;
     }
     // Rebind only the pinned fragment, never search and replace Codex source.
-    let (router, assert, in_router, react, context) = if profile.version == NOVEMBER_23.version {
+    let (router, assert, in_router, react, context) = if profile.version == DECEMBER_15.version {
+        ("ty", "R", "tg", "c", "th")
+    } else if profile.version == DECEMBER_9.version {
+        ("ty", "w", "tg", "u", "th")
+    } else if profile.version == NOVEMBER_23.version {
         ("kJ", "tJ", "OJ", "RJ", "dY")
     } else if profile.version == NOVEMBER_17.version {
         ("xJ", "qq", "bJ", "AJ", "rY")

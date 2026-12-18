@@ -149,6 +149,10 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "let AY={},iY={useContext:()=>({location:{pathname}})},xJ=()=>{},JJ=()=>true;"
             } else if version == "26.1117.31558" {
                 "let rY={},AJ={useContext:()=>({location:{pathname}})},qq=()=>{},bJ=()=>true;"
+            } else if version == "26.1215.22330" {
+                "let th={},c={useContext:()=>({location:{pathname}})},R=()=>{},tg=()=>true;"
+            } else if version == "26.1209.32027" {
+                "let th={},u={useContext:()=>({location:{pathname}})},w=()=>{},tg=()=>true;"
             } else if version == "26.1123.101703" {
                 "let dY={},RJ={useContext:()=>({location:{pathname}})},tJ=()=>{},OJ=()=>true;"
             } else if ["26.1021.22027", "26.51021.22027"].contains(&version) {
@@ -173,6 +177,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "26.1111.21308" => "YJ",
                 "26.1117.31558" => "xJ",
                 "26.1123.101703" => "kJ",
+                "26.1209.32027" | "26.1215.22330" => "ty",
                 "26.930.51102" | "26.930.61225" => "nq",
                 _ => "JG",
             };
@@ -235,17 +240,22 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
 }
 
 #[test]
-fn november_host_bridges_reply_to_the_bound_webview() {
+fn host_bridges_reply_to_the_bound_webview() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let bytes = exact(&repo, "vscode-control/patch-assets/host-bridge.jsfrag").unwrap();
-    for version in ["26.1117.31558", "26.1123.101703"] {
+    for (version, receiver) in [
+        ("26.1117.31558", "t"),
+        ("26.1123.101703", "t"),
+        ("26.1209.32027", "r"),
+        ("26.1215.22330", "r"),
+    ] {
         let profile = Spec::production(version).unwrap().1;
         let (_, host) =
             profiles::host_fragment(as_text(&bytes).unwrap().to_owned(), profile).unwrap();
         let script = format!(
             r#"
 let parentMessages = 0, receive;
-const t = {{ onDidReceiveMessage(fn) {{ receive = fn; }}, postMessage(reply) {{ replies.push(reply); }} }};
+const {receiver} = {{ onDidReceiveMessage(fn) {{ receive = fn; }}, postMessage(reply) {{ replies.push(reply); }} }};
 const s = {{ markMessageReceived() {{ parentMessages++; }} }};
 const replies = [];
 const originalRequire = require;

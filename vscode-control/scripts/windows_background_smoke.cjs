@@ -182,10 +182,10 @@ async function main() {
     result.codexVersion = hostManifest.version;
     result.controlVersion = controlPackage.version;
     result.version = version;
-    const modules = await fs.readdir(path.join(host, "webview/assets"));
+    const entries = await fs.readdir(path.join(host, "webview/assets"), { recursive: true, withFileTypes: true });
+    const modules = entries.filter(entry => entry.isFile()).map(entry => path.join(entry.parentPath, entry.name));
     assert.equal(modules.length, 2, "the host fixture must contain both hash-verified webview modules");
-    const assets = ["out/extension.js", "webview/index.html", ...modules.map(name => `webview/assets/${name}`)];
-    const hostFiles = assets.map(filename => path.join(host, filename));
+    const hostFiles = [path.join(host, "out/extension.js"), path.join(host, "webview/index.html"), ...modules];
     const original = await fingerprint(hostFiles);
     const rollbackParent = path.join(process.env.LOCALAPPDATA, "Codex/codex-decision/rollback");
     await fs.mkdir(rollbackParent, { recursive: true });

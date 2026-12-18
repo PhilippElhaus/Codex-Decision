@@ -70,7 +70,7 @@ try {
         if (-not (Test-Path -LiteralPath $filename -PathType Leaf)) { throw 'Background smoke input is missing.' }
     }
     $hostVersion = (Get-Content -LiteralPath (Join-Path $HostExtension 'package.json') -Raw | ConvertFrom-Json).version
-    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703')) { throw 'Background smoke requires a reviewed Codex host.' }
+    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703', '26.1209.32027', '26.1215.22330')) { throw 'Background smoke requires a reviewed Codex host.' }
     $report = Join-Path $repository ('.local\quality\windows-background-smoke-' + $hostVersion + '.json')
     if (-not $HostRollback) { $HostRollback = Join-Path $env:LOCALAPPDATA ('Codex\codex-decision\rollback\' + $hostVersion) }
     $taskRoot = Join-Path $temporary ('decision-background-' + $runId)
@@ -85,7 +85,21 @@ try {
         'out\extension.js' = 'a9cc6736cd2c2d22f6cf43fc5763d5f8a873e4f741f522b44a600b1926f4e627';
         'webview\assets\chunk-KS7C4IRE-c36c021bd659.js' = '10eb7db01b2e65ba9f977a219dfee663fb9ac23fd3dde7c127d0269202ea10e9'
     }
-    if ($hostVersion -eq '26.1123.101703') {
+    if ($hostVersion -eq '26.1209.32027') {
+        $originalHashes = @{
+            'out\extension.js' = '7bc09b5214230a0f601a08e2eadc4bf3c1a1dbd4ee581a34d59a6080cc9fb485'
+            'webview\index.html' = 'bc525c37762fe41f7b995f5f762359b1e5f648abf2d0869b9fa73592b32142bb'
+            'webview\assets\async\545142.39c740fd11.js' = 'e269ab7714821767dcd851f58133978a4c19d094b29dccfddfde71627a0bd2ee'
+            'webview\assets\async\253394.e0dea74ef9.js' = '15995b67e7c306ebc53353d99a14511a95db5dce4a788f4992fc471cf9d38a4d'
+        }
+    } elseif ($hostVersion -eq '26.1215.22330') {
+        $originalHashes = @{
+            'out\extension.js' = '6359e39053a1a6973c0dd8dda7113ef8346b7418cb688187efb0d303363697c9'
+            'webview\index.html' = '28b547a9020ac6dd6f5384409626662599169ef866d4a38aa924d1d90a572238'
+            'webview\assets\async\381003.37239bdf01.js' = 'cefe37bca1b94564fb640f4526d3e7c1d6350a083eb74c3979bc3b6859df68f6'
+            'webview\assets\async\261412.ccc8692b54.js' = 'a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc'
+        }
+    } elseif ($hostVersion -eq '26.1123.101703') {
         $originalHashes = @{
             'out\extension.js' = 'c679ff4004db7b7f6c0bfc6a8323d73e6367255855d68b50219b27e0d0489d1c';
             'webview\index.html' = '3c38bea43aa05ac58fbe51eba4d37c53c23b3d064c6d91142bae5faabd2ccac1';
