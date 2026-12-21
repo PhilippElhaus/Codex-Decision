@@ -70,7 +70,7 @@ try {
         if (-not (Test-Path -LiteralPath $filename -PathType Leaf)) { throw 'Background smoke input is missing.' }
     }
     $hostVersion = (Get-Content -LiteralPath (Join-Path $HostExtension 'package.json') -Raw | ConvertFrom-Json).version
-    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703', '26.1209.32027', '26.1215.22330')) { throw 'Background smoke requires a reviewed Codex host.' }
+    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703', '26.1209.32027', '26.1215.22330', '26.1215.41732', '26.1215.61830')) { throw 'Background smoke requires a reviewed Codex host.' }
     $report = Join-Path $repository ('.local\quality\windows-background-smoke-' + $hostVersion + '.json')
     if (-not $HostRollback) { $HostRollback = Join-Path $env:LOCALAPPDATA ('Codex\codex-decision\rollback\' + $hostVersion) }
     $taskRoot = Join-Path $temporary ('decision-background-' + $runId)
@@ -97,6 +97,17 @@ try {
             'out\extension.js' = '6359e39053a1a6973c0dd8dda7113ef8346b7418cb688187efb0d303363697c9'
             'webview\index.html' = '28b547a9020ac6dd6f5384409626662599169ef866d4a38aa924d1d90a572238'
             'webview\assets\async\381003.37239bdf01.js' = 'cefe37bca1b94564fb640f4526d3e7c1d6350a083eb74c3979bc3b6859df68f6'
+            'webview\assets\async\261412.ccc8692b54.js' = 'a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc'
+        }
+    } elseif ($hostVersion -in @('26.1215.41732', '26.1215.61830')) {
+        $originalHashes = @{
+            'out\extension.js' = '6359e39053a1a6973c0dd8dda7113ef8346b7418cb688187efb0d303363697c9'
+            'webview\index.html' = if ($hostVersion -eq '26.1215.41732') {
+                'a758fd4af7c92a0def62546200728b041612ca0f4ff4d2b92cb2ccc9ed09db55'
+            } else {
+                '522feb8469f35361d94fe6e4d497aef43d6afa27a885bc655deff204f345ee74'
+            }
+            'webview\assets\async\381003.62a084d197.js' = 'fc07d329fe4d316da02b28661f7cc463bc265bf07ffda571c2b3cd62a85c715f'
             'webview\assets\async\261412.ccc8692b54.js' = 'a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc'
         }
     } elseif ($hostVersion -eq '26.1123.101703') {

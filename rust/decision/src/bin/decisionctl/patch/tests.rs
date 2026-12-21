@@ -149,7 +149,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "let AY={},iY={useContext:()=>({location:{pathname}})},xJ=()=>{},JJ=()=>true;"
             } else if version == "26.1117.31558" {
                 "let rY={},AJ={useContext:()=>({location:{pathname}})},qq=()=>{},bJ=()=>true;"
-            } else if version == "26.1215.22330" {
+            } else if matches!(version, "26.1215.22330" | "26.1215.41732" | "26.1215.61830") {
                 "let th={},c={useContext:()=>({location:{pathname}})},R=()=>{},tg=()=>true;"
             } else if version == "26.1209.32027" {
                 "let th={},u={useContext:()=>({location:{pathname}})},w=()=>{},tg=()=>true;"
@@ -177,7 +177,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "26.1111.21308" => "YJ",
                 "26.1117.31558" => "xJ",
                 "26.1123.101703" => "kJ",
-                "26.1209.32027" | "26.1215.22330" => "ty",
+                "26.1209.32027" | "26.1215.22330" | "26.1215.41732" | "26.1215.61830" => "ty",
                 "26.930.51102" | "26.930.61225" => "nq",
                 _ => "JG",
             };
@@ -248,6 +248,8 @@ fn host_bridges_reply_to_the_bound_webview() {
         ("26.1123.101703", "t"),
         ("26.1209.32027", "r"),
         ("26.1215.22330", "r"),
+        ("26.1215.41732", "r"),
+        ("26.1215.61830", "r"),
     ] {
         let profile = Spec::production(version).unwrap().1;
         let (_, host) =

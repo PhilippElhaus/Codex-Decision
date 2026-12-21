@@ -150,6 +150,37 @@ const DECEMBER_15: Profile = Profile {
     route_anchor: "function ty(){return R(tg(),\"useLocation() may be used only in the context of a <Router> component.\"),c.useContext(th).location}",
 };
 
+// These two Windows builds share the December 15 router and insertion points.
+// The image chunk changed and each build has its own entry document.
+const DECEMBER_15_41732: Profile = Profile {
+    version: "26.1215.41732",
+    image: "webview/assets/async/381003.62a084d197.js",
+    ..DECEMBER_15
+};
+
+const DECEMBER_15_61830: Profile = Profile {
+    version: "26.1215.61830",
+    ..DECEMBER_15_41732
+};
+
+fn december_15_hashes(
+    index: &'static str,
+    image: &'static str,
+) -> [(&'static str, &'static str); 4] {
+    [
+        (
+            HOST,
+            "6359e39053a1a6973c0dd8dda7113ef8346b7418cb688187efb0d303363697c9",
+        ),
+        (INDEX, index),
+        (IMAGE, image),
+        (
+            ROUTE,
+            "a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc",
+        ),
+    ]
+}
+
 pub(super) fn host_fragment(
     fragment: String,
     profile: Profile,
@@ -163,7 +194,7 @@ pub(super) fn host_fragment(
             "let a=t.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=t.onDidReceiveMessage(l=>{{const u=l,e=t;",
         ),
-        "26.1209.32027" | "26.1215.22330" => (
+        "26.1209.32027" | "26.1215.22330" | "26.1215.41732" | "26.1215.61830" => (
             "let a=r.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=r.onDidReceiveMessage(l=>{{const u=l,e=r;",
         ),
@@ -194,6 +225,8 @@ pub(super) const VERSIONS: &[&str] = &[
     NOVEMBER_23.version,
     DECEMBER_9.version,
     DECEMBER_15.version,
+    DECEMBER_15_41732.version,
+    DECEMBER_15_61830.version,
 ];
 
 pub(super) fn spec(version: &str) -> Result<Spec, String> {
@@ -222,24 +255,24 @@ pub(super) fn spec(version: &str) -> Result<Spec, String> {
         ),
         "26.1215.22330" => (
             DECEMBER_15,
-            [
-                (
-                    HOST,
-                    "6359e39053a1a6973c0dd8dda7113ef8346b7418cb688187efb0d303363697c9",
-                ),
-                (
-                    INDEX,
-                    "28b547a9020ac6dd6f5384409626662599169ef866d4a38aa924d1d90a572238",
-                ),
-                (
-                    IMAGE,
-                    "cefe37bca1b94564fb640f4526d3e7c1d6350a083eb74c3979bc3b6859df68f6",
-                ),
-                (
-                    ROUTE,
-                    "a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc",
-                ),
-            ],
+            december_15_hashes(
+                "28b547a9020ac6dd6f5384409626662599169ef866d4a38aa924d1d90a572238",
+                "cefe37bca1b94564fb640f4526d3e7c1d6350a083eb74c3979bc3b6859df68f6",
+            ),
+        ),
+        "26.1215.41732" => (
+            DECEMBER_15_41732,
+            december_15_hashes(
+                "a758fd4af7c92a0def62546200728b041612ca0f4ff4d2b92cb2ccc9ed09db55",
+                "fc07d329fe4d316da02b28661f7cc463bc265bf07ffda571c2b3cd62a85c715f",
+            ),
+        ),
+        "26.1215.61830" => (
+            DECEMBER_15_61830,
+            december_15_hashes(
+                "522feb8469f35361d94fe6e4d497aef43d6afa27a885bc655deff204f345ee74",
+                "fc07d329fe4d316da02b28661f7cc463bc265bf07ffda571c2b3cd62a85c715f",
+            ),
         ),
         "26.1123.101703" => (
             NOVEMBER_23,
@@ -511,7 +544,8 @@ pub(super) fn route_fragment(source: String, profile: Profile) -> String {
         return source;
     }
     // Rebind only the pinned fragment, never search and replace Codex source.
-    let (router, assert, in_router, react, context) = if profile.version == DECEMBER_15.version {
+    let december_15 = profile.route_anchor == DECEMBER_15.route_anchor;
+    let (router, assert, in_router, react, context) = if december_15 {
         ("ty", "R", "tg", "c", "th")
     } else if profile.version == DECEMBER_9.version {
         ("ty", "w", "tg", "u", "th")
