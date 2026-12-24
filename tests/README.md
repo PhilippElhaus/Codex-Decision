@@ -1,6 +1,6 @@
 # Tests
 
-The [Verify workflow](../.github/workflows/verify.yml) uses stable Rust, Node 22, Python 3.12, Linux, native Windows, and Chromium. Keep Cargo, Node's built-in runner, and unittest. Tests use synthetic provider replies and UI data; offline validation needs no API key.
+The [Verify workflow](../.github/workflows/verify.yml) runs on GitHub-hosted runners for pull requests and pushes to `main`. The Linux job runs the full Rust, Node and Python suites without restoring or saving coverage maps. Native Windows, Chromium, provider-failure, interruption, publication and package checks remain mandatory. CI uses stable Rust, Node 22 and Python 3.12. Offline validation uses synthetic replies and needs no API key.
 
 ## Run native suites
 
@@ -24,7 +24,9 @@ npm run test:affected -- --base=main --head=HEAD
 npm run test:full
 ```
 
-The launcher builds the native test runtime before Node's differential checks. Cargo output defaults to `.cache/cargo`; coverage and Python bytecode use separate `.cache/` subdirectories. Set `PYTHON` to an explicit interpreter path when needed. See [test impact analysis](../docs/development/test-impact.md) for collection, exact test identities, baseline validity, and fallback. Rust collection requires `llvm-tools-preview`. Main collects complete suites. Pull requests select functions when evidence is valid. Missing, shared, dynamic, or uncertain evidence runs full suites. Browser, native Windows, provider-failure, interruption, publication, and package gates remain complete.
+The launcher builds the native test runtime before Node's differential checks. Cargo output defaults to `.cache/cargo`. Coverage and Python bytecode use separate `.cache/` subdirectories. Set `PYTHON` to an explicit interpreter path when needed. Local Rust coverage collection requires `llvm-tools-preview`.
+
+Use `npm run test:full` to bypass local selection. An unavailable Git comparison forces all three native suites to run in full. A changed function without direct coverage forces its full suite even if a test reads the file. See [test impact analysis](../docs/development/test-impact.md) for local collection, fallback and recovery. Confirm the full Verify result before release.
 
 ## Discovery and ownership
 

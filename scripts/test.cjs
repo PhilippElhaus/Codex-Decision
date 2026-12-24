@@ -35,7 +35,10 @@ async function main() {
       const changes = execFileSync("git", ["diff", "--name-only", "-z", `${commit(comparison.base)}...${commit(comparison.head)}`],
         { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
       if (!changes.length) { console.log("No committed changes in the selected comparison."); return; }
-    } catch { console.log("Git comparison unavailable; running complete test boundaries."); }
+    } catch {
+      flags.add("--full");
+      console.log("Git comparison unavailable. Using --full for all native suites.");
+    }
   }
   if (!flags.has("--plan")) await run("cargo", ["test", "--locked", "-p", "codex-decision", "--no-run"]);
   const options = ["--full", "--collect", "--plan"].filter(flag => flags.has(flag));

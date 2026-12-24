@@ -53,6 +53,13 @@ class NativeFunctionCoverageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertRegex(result.stdout, r"\bpass 2\b")
 
+            # A valid manifest checksum can still cover an incomplete set of cases.
+            partial = [t for t in record["tests"] if t["name"] != "wire"]
+            with patch.object(TIA, "environment", return_value={}), patch.object(TIA, "STATE", root):
+                TIA.save("node", before, partial, record["functions"])
+                fallback = TIA.select("node", TIA.load("node"), after)
+            self.assertEqual(fallback["mode"], "full")
+
     def test_selected_parent_preserves_nested_failures_but_excludes_name_prefixes(self):
         with tempfile.TemporaryDirectory(prefix="decision-tia-names-") as directory:
             entry = Path(directory) / "names.test.cjs"

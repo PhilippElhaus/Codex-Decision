@@ -56,7 +56,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -65,21 +64,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
-      - name: Restore main-branch function coverage
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .cache/tia/node.json
-            .cache/tia/python.json
-            .cache/tia/rust.json
-          key: tia-${{ runner.os }}-${{ runner.arch }}-${{ github.event.pull_request.base.sha || github.sha }}
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
-      - name: Run Rust function tests
+      - name: Run full Rust suite
         run: |
           umask 022
-          python scripts/tia/run.py rust ${{ github.event_name == 'push' && '--collect' || '' }}
+          python scripts/tia/run.py rust --full
       - name: Build native mock runtimes for boundary checks
         run: cargo test --locked -p codex-decision --no-run
       - name: Test telemetry with private directory permissions
@@ -96,21 +87,12 @@ jobs:
       - run: node scripts/pipeline_commit_interrupt.cjs --hook .cache/cargo/verification/decision-hook --out .local/quality/pipeline-ci-publication
       - run: node scripts/pipeline_stress.cjs --hook .cache/cargo/verification/decision-hook --provider openai --concurrency 4 --rounds 6 --lines 256,1024 --faults http,json,oversize,probability,model,timeout --jitter-ms 10 --out .local/quality/pipeline-ci-openai
       - run: node scripts/pipeline_stress.cjs --hook .cache/cargo/verification/decision-hook --provider typesafe --concurrency 4 --rounds 6 --lines 256,1024 --faults http,json,oversize,probability,model,timeout --jitter-ms 10 --out .local/quality/pipeline-ci-typesafe
-      - name: Run Node function tests
+      - name: Run full Node suite
         env:
           DECISIONCTL_TEST: .cache/cargo/verification/decisionctl
-        run: python scripts/tia/run.py node ${{ github.event_name == 'push' && '--collect' || '' }}
-      - name: Run Python function tests
-        run: python scripts/tia/run.py python ${{ github.event_name == 'push' && '--collect' || '' }}
-      - name: Save verified main-branch function coverage
-        if: github.ref == 'refs/heads/main' && success()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .cache/tia/node.json
-            .cache/tia/python.json
-            .cache/tia/rust.json
-          key: tia-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        run: python scripts/tia/run.py node --full
+      - name: Run full Python suite
+        run: python scripts/tia/run.py python --full
       - name: Save offline failure reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

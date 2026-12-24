@@ -145,14 +145,15 @@ def select(family, baseline, current):
             if not owners:
                 return full(f"module-level or unmapped change: {name}:{first}")
             owner = min(owners, key=lambda s: s[1] - s[0])
-            hits = [t["id"] for t in baseline["tests"]
-                    if owner in t["spans"].get(name, []) or name in t.get("reads", [])
-                    or "*process*" in t.get("reads", [])]
+            # Readers and subprocesses add cases but cannot prove function coverage.
+            hits = [t["id"] for t in baseline["tests"] if owner in t["spans"].get(name, [])]
             if not hits:
-                return full(f"changed function has no test evidence: {name}:{first}")
+                return full(f"changed function has no direct test coverage: {name}:{first}")
             affected.update(hits)
         if not mapped:
             return full(f"source bytes changed outside line mapping: {name}")
+        affected.update(t["id"] for t in baseline["tests"]
+                        if name in t.get("reads", []) or "*process*" in t.get("reads", []))
     # Native process boundaries can clear inherited instrumentation settings.
     # Keep the complete Cargo integration targets alongside selected unit cases.
     if family == "rust":

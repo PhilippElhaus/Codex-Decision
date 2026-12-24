@@ -60,6 +60,15 @@ class FunctionSelectionTests(unittest.TestCase):
         plan = TIA.select("node", baseline, self.change("return 1", "return 3"))
         self.assertEqual([t["id"] for t in plan["tests"]], ["first", "reader", "child"])
 
+    def test_reads_cannot_substitute_for_missing_function_coverage(self):
+        for read in (self.name, "*process*"):
+            with self.subTest(read=read):
+                baseline = deepcopy(self.baseline)
+                baseline["tests"][0]["spans"] = {}
+                baseline["tests"][0]["reads"] = [read]
+                plan = TIA.select("node", baseline, self.change("return 1", "return 3"))
+                self.assertEqual(plan["mode"], "full")
+
     def test_equal_python_bodies_keep_their_own_source_locations(self):
         spec = importlib.util.spec_from_file_location("decision_tia_python", SOURCE.with_name("python_coverage.py"))
         module = importlib.util.module_from_spec(spec)
