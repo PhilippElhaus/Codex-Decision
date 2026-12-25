@@ -13,14 +13,14 @@ impl Fixture {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("host");
         let backup = directory.path().join("rollback");
-        let profile = Spec::production("26.51021.22027").unwrap().1;
+        let profile = Spec::production("26.51021.22027").unwrap().profile;
         let originals = BTreeMap::from([
             (HOST, format!("prefix {HOST_ANCHOR} suffix").into_bytes()),
             (INDEX, profile.index_anchor.as_bytes().to_vec()),
             (IMAGE, profile.image_anchor.as_bytes().to_vec()),
             (ROUTE, profile.route_anchor.as_bytes().to_vec()),
         ]);
-        let spec = Spec(
+        let spec = Spec::new(
             originals
                 .iter()
                 .map(|(path, bytes)| (*path, hash(bytes)))
@@ -54,7 +54,10 @@ fn preview_profile_pins_its_changed_entry_and_plugin_module() {
         preview.physical(IMAGE),
         "webview/assets/use-plugins-52fc2bccd2b9.js"
     );
-    assert!(preview.1.index_anchor.contains("index-e622cadf605d.js"));
+    assert!(preview
+        .profile
+        .index_anchor
+        .contains("index-e622cadf605d.js"));
     assert_eq!(preview.hash(HOST), stable.hash(HOST));
     assert_eq!(preview.hash(ROUTE), stable.hash(ROUTE));
     assert_ne!(preview.hash(INDEX), stable.hash(INDEX));
@@ -76,7 +79,7 @@ fn compatible_assets_require_every_original_and_preserve_unknown_files() {
     assert!(installed("26.59999.99999", &fixture.root, &fixture.backup).is_err());
     // The same host and router are insufficient when the index/plugin differ.
     let mut other = fixture.spec.clone();
-    other.0.insert(INDEX, hash(b"other index"));
+    other.hashes.insert(INDEX, hash(b"other index"));
     assert!(matching(&fixture.root, &fixture.backup, std::iter::once(other)).is_none());
 }
 

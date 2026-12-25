@@ -132,7 +132,7 @@ const NOVEMBER_23: Profile = Profile {
 
 // Rspack loads the router and image helpers from separate async chunks.
 // Hook the application router, never a router inside an embedded script.
-const DECEMBER_9: Profile = Profile {
+pub(super) const DECEMBER_9: Profile = Profile {
     version: "26.1209.32027",
     image: "webview/assets/async/545142.39c740fd11.js",
     route: "webview/assets/async/253394.e0dea74ef9.js",
@@ -141,7 +141,7 @@ const DECEMBER_9: Profile = Profile {
     route_anchor: "function ty(){return w(tg(),\"useLocation() may be used only in the context of a <Router> component.\"),u.useContext(th).location}",
 };
 
-const DECEMBER_15: Profile = Profile {
+pub(super) const DECEMBER_15: Profile = Profile {
     version: "26.1215.22330",
     image: "webview/assets/async/381003.37239bdf01.js",
     route: "webview/assets/async/261412.ccc8692b54.js",
@@ -161,6 +161,14 @@ const DECEMBER_15_41732: Profile = Profile {
 const DECEMBER_15_61830: Profile = Profile {
     version: "26.1215.61830",
     ..DECEMBER_15_41732
+};
+
+pub(super) const DECEMBER_18: Profile = Profile {
+    version: "26.1218.51550",
+    image: "webview/assets/async/386956.30903eecfd.js",
+    route: "webview/assets/async/261412.a4f318dafb.js",
+    image_anchor: "let o=d.I(e);if(null==o)return null;try{let e=await n.fetchQuery(g({path:o,hostId:t,conversationId:i,environmentId:a},r));",
+    ..DECEMBER_15
 };
 
 fn december_15_hashes(
@@ -194,7 +202,7 @@ pub(super) fn host_fragment(
             "let a=t.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=t.onDidReceiveMessage(l=>{{const u=l,e=t;",
         ),
-        "26.1209.32027" | "26.1215.22330" | "26.1215.41732" | "26.1215.61830" => (
+        "26.1209.32027" | "26.1215.22330" | "26.1215.41732" | "26.1215.61830" | "26.1218.51550" => (
             "let a=r.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type===\"chunked-message-ack\")",
             "let a=r.onDidReceiveMessage(l=>{{const u=l,e=r;",
         ),
@@ -227,11 +235,33 @@ pub(super) const VERSIONS: &[&str] = &[
     DECEMBER_15.version,
     DECEMBER_15_41732.version,
     DECEMBER_15_61830.version,
+    DECEMBER_18.version,
 ];
 
 pub(super) fn spec(version: &str) -> Result<Spec, String> {
     let (profile, hashes) = match version {
         VERSION => (LEGACY, ORIGINAL),
+        "26.1218.51550" => (
+            DECEMBER_18,
+            [
+                (
+                    HOST,
+                    "6b104133e2973c7d016cdad5df10169ff5e25090bdd56e56fe46e06398d6c55f",
+                ),
+                (
+                    INDEX,
+                    "fb9c728eed0993c8d54b928c4b7b775730d5a1d2e7f2d53380b66e1eae979339",
+                ),
+                (
+                    IMAGE,
+                    "3c69610c810f9ca15696f359fd444f25ca38cba2d229ac74008e197749084081",
+                ),
+                (
+                    ROUTE,
+                    "f2aa39476bf15e6a1bbde8be7cb67a0740c3d0fb9c54edc8b08d6addd1c5c333",
+                ),
+            ],
+        ),
         "26.1209.32027" => (
             DECEMBER_9,
             [
@@ -530,7 +560,7 @@ pub(super) fn spec(version: &str) -> Result<Spec, String> {
             return Err("unsupported Codex extension version; revalidate the composer patch".into())
         }
     };
-    Ok(Spec(
+    Ok(Spec::new(
         hashes
             .into_iter()
             .map(|(path, digest)| (path, digest.to_owned()))

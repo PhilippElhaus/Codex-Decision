@@ -17,6 +17,7 @@ pub(super) fn installed(version: &str, root: &Path, backup: &Path) -> Result<Spe
             .iter()
             .filter_map(|version| Spec::production(version).ok()),
     )
+    .or_else(|| adaptive::discover(version, root, backup, bridge::needs_image_bridge()))
     .ok_or_else(|| "unsupported Codex assets; revalidate the composer patch".into())
 }
 

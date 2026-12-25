@@ -18,6 +18,18 @@ async function fingerprint(filenames) {
   }));
 }
 
+async function checkComposer(original, patched) {
+  const [handler, html] = await Promise.all(original.slice(0, 2).map(([file]) => fs.readFile(file, "utf8")));
+  assert.equal(handler.split('executeCommand("codexDecision.bridge"').length, 2, "one host bridge");
+  const scripts = '<script src="./assets/decision-control.js"></script>\n<script src="./assets/decision-settings.js"></script>\n';
+  assert.equal(html.split(scripts).length, 2, "one set of Decision scripts");
+  assert.ok(html.indexOf(scripts) < html.indexOf('<script type="module"'), "load Decision before the app");
+  const changed = original.slice(2).filter((entry, i) => entry[3] !== patched[i + 2][3]);
+  assert.equal(changed.length, 1, "native Windows must leave the image helper intact");
+  const router = await fs.readFile(changed[0][0], "utf8");
+  assert.equal(router.split('new Event("codex-decision-route")').length, 2, "one route event in the router");
+}
+
 async function hook(installation, command, shell, session, toolResult = {}) {
   const event = JSON.stringify({ hook_event_name: "PostToolUse", session_id: session,
     tool_name: "exec_command", tool_use_id: "background-fixture", tool_input: { cmd: "printf routine" },
@@ -197,6 +209,8 @@ async function main() {
     await patch("apply");
     assert.equal(JSON.parse((await patch("status")).stdout).status, "ready");
     const patched = await fingerprint([...hostFiles, path.join(backup, "manifest.json")]);
+    await checkComposer(original, patched);
+    result.checks.push("one host bridge, ordered composer scripts and one router event with the native image helper unchanged");
     const { runIntegration } = require(path.join(control, "integration.js"));
     const inspected = await runIntegration({ host: { extensionPath: host, packageJSON: hostManifest },
       controlRoot: control, dataDirectory: first.dataDirectory, backend: "native",

@@ -4,14 +4,14 @@
 
 Codex Decision selects repetitive lines for removal from supported local tool output. Local safeguards keep diagnostics, exact source, exhaustive results, and completion evidence. Every shortened result links to its complete original.
 
-**Codex Decision 0.20.3** — [Download the integrated VSIX](https://github.com/PhilippElhaus/Codex-Decision/releases/latest).
+**Codex Decision 0.21.0** — [Download the integrated VSIX](https://github.com/PhilippElhaus/Codex-Decision/releases/latest).
 
 ## Get started
 
 Install the VSIX in **Visual Studio Code** through **Extensions → … → Install from VSIX…**, or run:
 
 ```bash
-code --install-extension codex-decision-0.20.3.vsix --force
+code --install-extension codex-decision-0.21.0.vsix --force
 ```
 
 The package contains Windows and Linux x86_64 runtimes, session controls, settings, a panel, and a verified Codex UI patch. Native Windows needs no WSL or Python. Install the extension in the same workspace host as Codex, including Ubuntu for Remote WSL. Each runtime retains its own plugin data and credentials.
@@ -22,7 +22,9 @@ Click **decision** in the composer to change the current thread's enabled state.
 
 <img src="docs/images/decision-panel.png" width="1000" alt="Decision panel with synthetic line judgments and thread activity">
 
-The integrated VSIX updates the control, hook, CLI and skill together. It also moves an existing standard Decision MCP registration to the matching executable. Decision watches the installed Codex files and repairs the composer when a supported build changes. If a new build has unrecognized files, Decision keeps the hook available and checks GitHub for a compatible release. Reload the window when prompted and start a new thread to load the updated hook.
+The integrated VSIX updates the control, hook, CLI and skill together. It also moves an existing standard Decision MCP registration to the matching executable. Reload the window when prompted and start a new thread to load the updated hook.
+
+Decision can repair the composer after a Codex update without waiting for a new Decision release when the [integration checks](docs/architecture/vscode.md#supported-patch-profiles) recognize the new layout. If the checks fail, Decision leaves the composer unchanged. The hook remains available. With automatic updates enabled, Decision checks GitHub for a compatible release when it encounters an unsupported build.
 
 Use **Decision: Check Integration (May Install Hook)** to verify the UI patch after hook bootstrap. Use **Decision: Repair Integration** to retry synchronization and restore the composer and panel.
 

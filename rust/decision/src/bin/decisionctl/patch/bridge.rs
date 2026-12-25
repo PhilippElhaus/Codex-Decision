@@ -89,14 +89,17 @@ pub(super) fn marketplace_bridge(
         json!(aliases), json!(names), json!(chosen.display().to_string()))
 }
 
-pub(super) fn bridges(repo: &Path) -> Result<Bridges, String> {
+pub(super) fn needs_image_bridge() -> bool {
     // Only WSL needs host-side image and marketplace path conversion.
     // Native Windows and Unix installations use their own paths directly.
-    if cfg!(windows)
+    !(cfg!(windows)
         || std::env::var_os("WSL_DISTRO_NAME").is_none()
         || std::env::var_os("CODEX_DECISION_REMOTE_EXTENSION_HOST").as_deref()
-            == Some(std::ffi::OsStr::new("1"))
-    {
+            == Some(std::ffi::OsStr::new("1")))
+}
+
+pub(super) fn bridges(repo: &Path) -> Result<Bridges, String> {
+    if !needs_image_bridge() {
         return Ok(Bridges {
             image: String::new(),
             marketplace: String::new(),
@@ -132,12 +135,12 @@ pub(super) fn bridges(repo: &Path) -> Result<Bridges, String> {
     })
 }
 
-pub(super) fn changed(
+pub(super) fn changed<'a>(
     repo: &Path,
     originals: &BTreeMap<&'static str, Vec<u8>>,
-    spec: &Spec,
+    spec: &'a Spec,
     bridges: &Bridges,
-) -> Result<BTreeMap<&'static str, Vec<u8>>, String> {
+) -> Result<BTreeMap<&'a str, Vec<u8>>, String> {
     let assets = if repo.join("vscode-control").is_dir() {
         repo.join("vscode-control")
     } else {
@@ -150,7 +153,6 @@ pub(super) fn changed(
     }
     let host = as_text(&originals[HOST])?;
     let index = as_text(&originals[INDEX])?;
-    let image = as_text(&originals[IMAGE])?;
     let route = as_text(&originals[ROUTE])?;
     let fragment = as_text(&exact(&assets, "patch-assets/host-bridge.jsfrag")?)?.to_owned();
     let fragment = replace_once(
@@ -158,33 +160,31 @@ pub(super) fn changed(
         "if(s.markMessageReceived()",
         &format!("{}if(s.markMessageReceived()", bridges.marketplace),
     )?;
-    let (host_anchor, fragment) = profiles::host_fragment(fragment, spec.1)?;
+    let (host_anchor, fragment) = profiles::host_fragment(fragment, spec.profile)?;
     let route_fragment = profiles::route_fragment(
         as_text(&exact(&assets, "patch-assets/route-bridge.jsfrag")?)?.to_owned(),
-        spec.1,
+        spec.profile,
     );
     let mut result = BTreeMap::new();
     result.insert(
         HOST,
         replace_once(host, host_anchor, &fragment)?.into_bytes(),
     );
-    result.insert(INDEX, replace_once(index, spec.1.index_anchor,
-        &format!("<script src=\"./assets/decision-control.js\"></script>\n<script src=\"./assets/decision-settings.js\"></script>\n{}", spec.1.index_anchor))?.into_bytes());
-    result.insert(
-        spec.physical(IMAGE),
-        replace_once(
-            image,
-            spec.1.image_anchor,
-            &spec
-                .1
-                .image_anchor
-                .replacen("try{", &format!("{}try{{", bridges.image), 1),
-        )?
-        .into_bytes(),
-    );
+    result.insert(INDEX, replace_once(index, spec.index_anchor(),
+        &format!("<script src=\"./assets/decision-control.js\"></script>\n<script src=\"./assets/decision-settings.js\"></script>\n{}", spec.index_anchor()))?.into_bytes());
+    if let Some(bytes) = originals.get(IMAGE) {
+        let anchor = spec.profile.image_anchor;
+        let injected = anchor.replacen("try{", &format!("{}try{{", bridges.image), 1);
+        result.insert(
+            spec.physical(IMAGE),
+            replace_once(as_text(bytes)?, anchor, &injected)?.into_bytes(),
+        );
+    } else if !bridges.image.is_empty() {
+        return Err("unverified Codex image helper".into());
+    }
     result.insert(
         spec.physical(ROUTE),
-        replace_once(route, spec.1.route_anchor, &route_fragment)?.into_bytes(),
+        replace_once(route, spec.profile.route_anchor, &route_fragment)?.into_bytes(),
     );
     result.insert(CONTROL, exact(&assets, "webview/decision-control.js")?);
     result.insert(SETTINGS, exact(&assets, "webview/decision-settings.js")?);

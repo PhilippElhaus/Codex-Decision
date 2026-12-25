@@ -25,7 +25,7 @@ fn run_node(script: &str) -> Output {
 #[test]
 fn pinned_patch_applies_updates_rejects_tampering_and_restores() {
     for version in profiles::VERSIONS {
-        patch_cycle(Spec::production(version).unwrap().1);
+        patch_cycle(Spec::production(version).unwrap().profile);
     }
 }
 
@@ -55,7 +55,7 @@ fn patch_cycle(profile: profiles::Profile) {
             format!("prefix {} suffix", profile.route_anchor).into_bytes(),
         ),
     ]);
-    let spec = Spec(
+    let spec = Spec::new(
         source
             .iter()
             .map(|(path, bytes)| (*path, hash(bytes)))
@@ -132,7 +132,7 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
         .to_owned();
     for &version in profiles::VERSIONS {
         let fragment =
-            profiles::route_fragment(route.clone(), Spec::production(version).unwrap().1);
+            profiles::route_fragment(route.clone(), Spec::production(version).unwrap().profile);
         for (pathname, kind, session) in [
             ("/local/thread-one", "local", Some("thread-one")),
             (
@@ -149,7 +149,10 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "let AY={},iY={useContext:()=>({location:{pathname}})},xJ=()=>{},JJ=()=>true;"
             } else if version == "26.1117.31558" {
                 "let rY={},AJ={useContext:()=>({location:{pathname}})},qq=()=>{},bJ=()=>true;"
-            } else if matches!(version, "26.1215.22330" | "26.1215.41732" | "26.1215.61830") {
+            } else if matches!(
+                version,
+                "26.1215.22330" | "26.1215.41732" | "26.1215.61830" | "26.1218.51550"
+            ) {
                 "let th={},c={useContext:()=>({location:{pathname}})},R=()=>{},tg=()=>true;"
             } else if version == "26.1209.32027" {
                 "let th={},u={useContext:()=>({location:{pathname}})},w=()=>{},tg=()=>true;"
@@ -177,7 +180,8 @@ fn bridge_fragments_publish_routes_and_validate_settings_messages() {
                 "26.1111.21308" => "YJ",
                 "26.1117.31558" => "xJ",
                 "26.1123.101703" => "kJ",
-                "26.1209.32027" | "26.1215.22330" | "26.1215.41732" | "26.1215.61830" => "ty",
+                "26.1209.32027" | "26.1215.22330" | "26.1215.41732" | "26.1215.61830"
+                | "26.1218.51550" => "ty",
                 "26.930.51102" | "26.930.61225" => "nq",
                 _ => "JG",
             };
@@ -250,8 +254,9 @@ fn host_bridges_reply_to_the_bound_webview() {
         ("26.1215.22330", "r"),
         ("26.1215.41732", "r"),
         ("26.1215.61830", "r"),
+        ("26.1218.51550", "r"),
     ] {
-        let profile = Spec::production(version).unwrap().1;
+        let profile = Spec::production(version).unwrap().profile;
         let (_, host) =
             profiles::host_fragment(as_text(&bytes).unwrap().to_owned(), profile).unwrap();
         let script = format!(

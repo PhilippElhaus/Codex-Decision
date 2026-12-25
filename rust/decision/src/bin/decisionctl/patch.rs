@@ -40,7 +40,14 @@ const ORIGINAL: [(&str, &str); 4] = [
 ];
 
 #[derive(Clone)]
-struct Spec(BTreeMap<&'static str, String>, profiles::Profile);
+struct Spec {
+    hashes: BTreeMap<&'static str, String>,
+    profile: profiles::Profile,
+    layout: Option<adaptive::Layout>,
+}
+
+#[path = "patch/adaptive.rs"]
+mod adaptive;
 
 #[path = "patch/profiles.rs"]
 mod profiles;
@@ -49,15 +56,46 @@ impl Spec {
     fn production(version: &str) -> Result<Self, String> {
         profiles::spec(version)
     }
-    fn physical(&self, path: &'static str) -> &'static str {
+    fn new(hashes: BTreeMap<&'static str, String>, profile: profiles::Profile) -> Self {
+        Self {
+            hashes,
+            profile,
+            layout: None,
+        }
+    }
+    fn version(&self) -> &str {
+        self.layout
+            .as_ref()
+            .map_or(self.profile.version, |l| &l.version)
+    }
+    fn paths(&self) -> &'static [&'static str] {
+        if self.hashes.contains_key(IMAGE) {
+            &[HOST, INDEX, IMAGE, ROUTE]
+        } else {
+            &[HOST, INDEX, ROUTE]
+        }
+    }
+    fn physical(&self, path: &'static str) -> &str {
         match path {
-            IMAGE => self.1.image,
-            ROUTE => self.1.route,
+            IMAGE => self
+                .layout
+                .as_ref()
+                .and_then(|l| l.image.as_deref())
+                .unwrap_or(self.profile.image),
+            ROUTE => self
+                .layout
+                .as_ref()
+                .map_or(self.profile.route, |l| &l.route),
             _ => path,
         }
     }
-    fn hash(&self, path: &'static str) -> &str {
-        &self.0[path]
+    fn index_anchor(&self) -> &str {
+        self.layout
+            .as_ref()
+            .map_or(self.profile.index_anchor, |l| &l.entry)
+    }
+    fn hash(&self, path: &str) -> &str {
+        &self.hashes[path]
     }
     fn manifest_original(&self) -> Value {
         json!({HOST:self.hash(HOST),INDEX:self.hash(INDEX)})

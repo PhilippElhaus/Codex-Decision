@@ -512,6 +512,8 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
       for (const [parts, pattern] of [
         [[], "package.json"], [["out"], "extension.js"], [["webview"], "index.html"],
         [["webview", "assets"], "{*.js,decision-icon.png}"],
+        // Rspack can replace just the router or image chunk during a reinstall.
+        [["webview", "assets", "async"], "[0-9]*.*.js"],
       ]) {
         const base = parts.length ? vscode.Uri.joinPath(root, ...parts) : root;
         const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, pattern));

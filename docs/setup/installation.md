@@ -1,16 +1,18 @@
 # Install and verify
 
-Download the integrated VSIX from the [latest release](https://github.com/PhilippElhaus/Codex-Decision/releases/latest). Open the local Windows workspace or Remote WSL workspace that runs Codex. In **Extensions** (`Ctrl+Shift+X`), select **… → Install from VSIX…**, and choose `codex-decision-0.20.3.vsix`.
+Download the integrated VSIX from the [latest release](https://github.com/PhilippElhaus/Codex-Decision/releases/latest). Open the local Windows workspace or Remote WSL workspace that runs Codex. In **Extensions** (`Ctrl+Shift+X`), select **… → Install from VSIX…**, and choose `codex-decision-0.21.0.vsix`.
 
 If double-clicking the file opens **Visual Studio VSIX Installer**, close that installer and use the VS Code menu. You can also install from a terminal:
 
 ```bash
-code --install-extension codex-decision-0.20.3.vsix --force
+code --install-extension codex-decision-0.21.0.vsix --force
 ```
 
 This package contains Windows x86_64 and Linux x86_64 hooks, the skill, session controls, settings, and verified composer patch. Install in each workspace host where you use Codex. The bundled CLI installs the hook in each runtime. Remote WSL reuses an existing UNC data path for its own distribution and remembers automatic discovery separately from the Windows setting. Older Windows extension versions that use the former WSL launcher continue to follow that launcher setting. Activation updates an existing local plugin without changing its identity or data directory. A fresh install registers the bundled local marketplace. The installer preserves credentials, settings, session flags, saved originals, and Codex hook trust records. It rejects ambiguous plugin registrations instead of creating a duplicate hook.
 
-By default the extension repairs supported Codex builds at startup and after extension or settings changes. Repairs verify the build's exact files and keep rollback copies outside the repository. A different package version can reuse a reviewed profile only when all four original assets match. Unknown or changed assets show a diagnostic. **Decision: Check Integration (May Install Hook)** can install or refresh the hook and save its runtime location. The command verifies the UI patch without applying it and does not open the panel. Automatic repair runs separately if enabled. Do not use either integration command for a read-only audit. **Decision: Repair Integration** retries the bootstrap, repairs the verified UI patch, and opens the panel. Run **Developer: Reload Window** after the UI patch changes. If only panel recovery failed, run **Decision: Show Latest Decision**.
+The VS Code engine requirement remains `^1.96.2`. Decision checks the installed Codex extension separately. By default it checks at startup and after extension or settings changes. It verifies the original file hashes for listed Codex versions. For an unlisted version, it can also recognize a [compatible layout](../architecture/vscode.md#supported-patch-profiles). It keeps the original files and hashes for each patched version outside the repository.
+
+**Decision: Check Integration (May Install Hook)** can install or refresh the hook and save its runtime location. The command verifies the UI patch without applying it and does not open the panel. Automatic repair runs separately if enabled. Do not use either integration command for a read-only audit. **Decision: Repair Integration** retries the bootstrap, repairs the verified UI patch, and opens the panel. Run **Developer: Reload Window** after the UI patch changes. If only panel recovery failed, run **Decision: Show Latest Decision**.
 
 Temporary installation failures, MCP binding failures, and inconclusive hook checks retry quietly after 2, 5, and 15 seconds, including when composer repair is disabled. A connected idle thread needs no test command or reload. If Codex confirms that its hook needs review, the composer shows a single instruction and clears it after approval is detected. Each retry reruns installation instead of reusing a rejected startup result. Timeouts and recognized temporary access failures can retry. Invalid metadata, conflicting registrations, unsupported builds, and other deterministic refusals report immediately. The **Decision Integration** output channel names the failed phase and a safe diagnostic. It does not print private process output. Manual repair starts a fresh attempt after the underlying problem is corrected.
 
@@ -40,7 +42,9 @@ Build the integrated package with `./scripts/build_control.sh`. Generated packag
 
 ## Recover after a Codex update
 
-With automatic repair enabled, Decision watches the Codex extension directory. Startup and file events silently recheck a healthy patch. Decision offers a reload when it verifies that a patch needed repair and the repair completed, including in another window. If VS Code restores part of a reviewed build, Decision uses the original file hashes and its rollback record to repair the composer. If an update installs an unfamiliar build, Decision checks for a stable Decision release that can support it. The hook remains available while that build awaits support.
+With automatic repair enabled, Decision watches the Codex extension files, including numbered JavaScript bundles under `webview/assets/async/`. A healthy patch passes silently. If VS Code restores original files during a reinstall, Decision checks their hashes against its rollback record before repair. Decision offers a reload after it verifies a repair, even when another window completed it.
+
+If Decision cannot identify the required layout unambiguously, it leaves the Codex files unchanged. The hook remains available. With automatic updates enabled, Decision checks for a compatible stable release.
 
 1. Select **Reload Window** when Decision reports a repaired composer or an installed update.
 2. Run **Decision: Check Integration (May Install Hook)** to verify the patch and workspace hook trust. Review changed definitions in `/hooks` and start a new thread when prompted.
@@ -48,7 +52,7 @@ With automatic repair enabled, Decision watches the Codex extension directory. S
 
 For a `WSL path conversion` failure, check the selected WSL distribution before retrying repair. Keep Codex's Windows/WSL setting aligned with the runtime you use; changing runtimes selects a separate Decision data store.
 
-Codex's `could not start its user interface` message is a separate renderer-startup failure. Decision's unsupported-version check refuses before it writes any Codex files. If the UI still fails after the update and repair, inspect the **Codex** output channel and **Developer: Open Webview Developer Tools** for the first renderer error. Preserve the rollback directory and plugin data. Do not remove credentials or chat history to troubleshoot this message.
+Codex's `could not start its user interface` message is a separate renderer-startup failure. If the UI still fails after the update and repair, inspect the **Codex** output channel and **Developer: Open Webview Developer Tools** for the first renderer error. Preserve the rollback directory and plugin data. Do not remove credentials or chat history to troubleshoot this message.
 
 ## GitHub updates
 

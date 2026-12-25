@@ -31,6 +31,46 @@ function Assert-PlainPath([string]$Filename) {
         $current = [IO.Path]::GetDirectoryName($current)
     }
 }
+function Remove-BackgroundFixture([string]$Root, [string]$TemporaryRoot, [string]$Id) {
+    Assert-PlainPath $Root
+    $resolved = (Resolve-Path -LiteralPath $Root -ErrorAction Stop).ProviderPath
+    if ($Id -notmatch '^[a-f0-9]{32}$' -or [IO.Path]::GetPathRoot($resolved) -ieq 'D:\' -or
+        $resolved -ine (Join-Path $TemporaryRoot ("decision-background-" + $Id))) {
+        throw 'Unexpected background cleanup target.'
+    }
+    $marker = Join-Path $resolved 'owner.json'
+    Assert-PlainPath $marker
+    $owner = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+    if ($owner.runId -cne $Id -or $owner.purpose -cne 'Codex Decision background package smoke') {
+        throw 'Background fixture ownership changed.'
+    }
+    # Inspect the complete private fixture before removing anything. Keep the marker until last.
+    $directories = [Collections.Generic.List[string]]::new()
+    $files = [Collections.Generic.List[string]]::new()
+    $directories.Add($resolved)
+    for ($i = 0; $i -lt $directories.Count; $i++) {
+        foreach ($entry in Get-ChildItem -LiteralPath $directories[$i] -Force -ErrorAction Stop) {
+            if (-not $entry.FullName.StartsWith($resolved + '\', [StringComparison]::OrdinalIgnoreCase) -or
+                $entry.LinkType -or ($entry.Attributes -band [IO.FileAttributes]'ReparsePoint,ReadOnly,System')) {
+                throw 'Unrecognized, linked or protected background fixture entry.'
+            }
+            if ($entry.FullName -ieq $marker) { continue }
+            if ($i -eq 0 -and (-not $entry.PSIsContainer -or $entry.Name -notin @('home','codex','local-state','host','package'))) {
+                throw 'Background fixture contents changed.'
+            }
+            if ($entry.PSIsContainer) { $directories.Add($entry.FullName) }
+            else { $files.Add($entry.FullName) }
+        }
+    }
+    foreach ($file in $files) { Remove-Item -LiteralPath $file -ErrorAction Stop }
+    $directories.Reverse()
+    foreach ($directory in $directories) {
+        if ($directory -ieq $resolved) { Remove-Item -LiteralPath $marker -ErrorAction Stop }
+        if (Get-ChildItem -LiteralPath $directory -Force -ErrorAction Stop) { throw 'Background directory is not empty.' }
+        Remove-Item -LiteralPath $directory -ErrorAction Stop
+    }
+    if (Test-Path -LiteralPath $resolved) { throw 'Background fixture cleanup incomplete.' }
+}
 try {
     if (-not $NodeExecutable) { $NodeExecutable = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
     # Resolve shims such as Volta before the runner receives its isolated profile.
@@ -70,7 +110,7 @@ try {
         if (-not (Test-Path -LiteralPath $filename -PathType Leaf)) { throw 'Background smoke input is missing.' }
     }
     $hostVersion = (Get-Content -LiteralPath (Join-Path $HostExtension 'package.json') -Raw | ConvertFrom-Json).version
-    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703', '26.1209.32027', '26.1215.22330', '26.1215.41732', '26.1215.61830')) { throw 'Background smoke requires a reviewed Codex host.' }
+    if ($hostVersion -notin @('26.1007.21434', '26.1021.22027', '26.51021.22027', '26.1111.21308', '26.1117.31558', '26.1123.101703', '26.1209.32027', '26.1215.22330', '26.1215.41732', '26.1215.61830', '26.1218.51550')) { throw 'Background smoke requires a reviewed Codex host.' }
     $report = Join-Path $repository ('.local\quality\windows-background-smoke-' + $hostVersion + '.json')
     if (-not $HostRollback) { $HostRollback = Join-Path $env:LOCALAPPDATA ('Codex\codex-decision\rollback\' + $hostVersion) }
     $taskRoot = Join-Path $temporary ('decision-background-' + $runId)
@@ -109,6 +149,13 @@ try {
             }
             'webview\assets\async\381003.62a084d197.js' = 'fc07d329fe4d316da02b28661f7cc463bc265bf07ffda571c2b3cd62a85c715f'
             'webview\assets\async\261412.ccc8692b54.js' = 'a93053ed9a14f04e45b03cdd5206bfd789dba136493badda0bbe7cf2fc3f39bc'
+        }
+    } elseif ($hostVersion -eq '26.1218.51550') {
+        $originalHashes = @{
+            'out\extension.js' = '6b104133e2973c7d016cdad5df10169ff5e25090bdd56e56fe46e06398d6c55f'
+            'webview\index.html' = 'fb9c728eed0993c8d54b928c4b7b775730d5a1d2e7f2d53380b66e1eae979339'
+            'webview\assets\async\386956.30903eecfd.js' = '3c69610c810f9ca15696f359fd444f25ca38cba2d229ac74008e197749084081'
+            'webview\assets\async\261412.a4f318dafb.js' = 'f2aa39476bf15e6a1bbde8be7cb67a0740c3d0fb9c54edc8b08d6addd1c5c333'
         }
     } elseif ($hostVersion -eq '26.1123.101703') {
         $originalHashes = @{
@@ -200,13 +247,7 @@ try {
             $stopped = $process.WaitForExit(10000)
         }
         if ($stopped -and $taskRoot -and (Test-Path -LiteralPath $taskRoot -PathType Container)) {
-            if (-not [IO.Path]::GetFullPath($taskRoot).StartsWith($temporary + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Background cleanup target is outside its temporary root.' }
-            $owner = Get-Content -LiteralPath (Join-Path $taskRoot 'owner.json') -Raw | ConvertFrom-Json
-            $allowed = @('owner.json', 'home', 'codex', 'local-state', 'host', 'package')
-            if ($owner.runId -ne $runId -or (Get-ChildItem -LiteralPath $taskRoot -Force | Where-Object { $_.Name -notin $allowed })) { throw 'Background fixture ownership or contents changed.' }
-            Assert-PlainPath $taskRoot
-            if (Get-ChildItem -LiteralPath $taskRoot -Recurse -Force -Attributes ReparsePoint) { throw 'Linked background fixture must be preserved.' }
-            Remove-Item -LiteralPath $taskRoot -Recurse -Force
+            Remove-BackgroundFixture -Root $taskRoot -TemporaryRoot $temporary -Id $runId
         }
     } finally { $env:TEMP = $originalTemp; $env:TMP = $originalTmp }
 }

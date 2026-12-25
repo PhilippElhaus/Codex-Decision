@@ -685,6 +685,11 @@ test("startup and in-place file events recheck quietly until the patch verifier 
   });
   try {
     const hostWatcher = watchers.find(watcher => watcher.pattern.pattern === "extension.js");
+    const assets = path.win32.join(setup.options.host.extensionUri, "webview", "assets");
+    const chunkWatcher = watchers.find(watcher => watcher.pattern.base === path.win32.join(assets, "async"));
+    assert.equal(chunkWatcher.pattern.pattern, "[0-9]*.*.js");
+    assert.ok(watchers.some(watcher => watcher.pattern.base === assets &&
+      watcher.pattern.pattern === "{*.js,decision-icon.png}"));
     hostWatcher.create();
     await waitFor(() => extension.integration.integrationFault);
     assert.match(extension.integration.integrationFault, /modified.*\/hooks/);
@@ -701,13 +706,16 @@ test("startup and in-place file events recheck quietly until the patch verifier 
     hostWatcher.change();
     await waitFor(() => setup.actions().length === 6);
     assert.equal(extension.notifications.length, 1, "offer a reload only once for external changes");
-    hostWatcher.change();
+    chunkWatcher.remove();
+    chunkWatcher.create();
+    chunkWatcher.change();
     await waitFor(() => extension.notifications.length === 2);
     assert.deepEqual(setup.actions(), ["status", "status", "status", "apply", "status", "status", "status", "update", "status"]);
     setup.options.host.extensionUri += "-new";
     extension.listeners.extensions();
     assert.ok(hostWatcher.disposed);
-    assert.equal(watchers.filter(watcher => !watcher.disposed).length, 4);
+    assert.ok(chunkWatcher.disposed);
+    assert.equal(watchers.filter(watcher => !watcher.disposed).length, 5);
     extension.settings.autoRepairIntegration = false;
     extension.listeners.config({ affectsConfiguration: () => true });
     assert.ok(watchers.every(watcher => watcher.disposed));

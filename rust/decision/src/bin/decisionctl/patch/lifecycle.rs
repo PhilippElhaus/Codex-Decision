@@ -4,21 +4,39 @@ pub(super) fn originals(
     root: &Path,
     spec: &Spec,
 ) -> Result<BTreeMap<&'static str, Vec<u8>>, String> {
-    [HOST, INDEX, IMAGE, ROUTE]
-        .into_iter()
+    spec.paths()
+        .iter()
+        .copied()
         .map(|path| exact(root, spec.physical(path)).map(|bytes| (path, bytes)))
         .collect()
 }
 
 pub(super) fn manifest(backup: &Path, spec: &Spec) -> Result<Value, String> {
     let value = crate::read_json(&backup.join("manifest.json"), 32_000)?;
-    if value["version"] != spec.1.version
+    if value["version"] != spec.version()
         || value["original"] != spec.manifest_original()
         || !value["patched"].is_object()
-        || (!value["originalImage"].is_null() && value["originalImage"] != spec.hash(IMAGE))
+        || (!value["originalImage"].is_null()
+            && value["originalImage"] != json!(spec.hashes.get(IMAGE)))
         || (!value["originalRoute"].is_null() && value["originalRoute"] != spec.hash(ROUTE))
     {
         return Err("rollback metadata changed".into());
+    }
+    if let Some(layout) = &spec.layout {
+        let patched = value["patched"].as_object().unwrap();
+        if value["layout"] != json!(layout)
+            || value["originalRoute"] != spec.hash(ROUTE)
+            || value["originalImage"] != json!(spec.hashes.get(IMAGE))
+            || patched.len() != spec.paths().len() + 3
+            || !spec
+                .paths()
+                .iter()
+                .map(|path| spec.physical(path))
+                .chain([CONTROL, SETTINGS, ICON])
+                .all(|path| patched.contains_key(path))
+        {
+            return Err("rollback metadata changed".into());
+        }
     }
     Ok(value)
 }
@@ -57,14 +75,15 @@ pub(super) fn validate_patched(
         let actual = hash(&exact(root, path)?);
         if actual != expected
             && !(allow_reinstalled
-                && [HOST, INDEX, IMAGE, ROUTE]
+                && spec
+                    .paths()
                     .iter()
                     .any(|logical| spec.physical(logical) == path && spec.hash(logical) == actual))
         {
             return Err(format!("patched file changed: {path}"));
         }
     }
-    for path in [HOST, INDEX, IMAGE, ROUTE] {
+    for &path in spec.paths() {
         if metadata["patched"].get(spec.physical(path)).is_none()
             && hash(&exact(root, spec.physical(path))?) != spec.hash(path)
         {
@@ -83,7 +102,7 @@ pub(super) fn validate_originals(backup: &Path, spec: &Spec) -> Result<(), Strin
             return Err(format!("rollback file changed: {path}"));
         }
     }
-    for path in [IMAGE, ROUTE] {
+    for &path in &spec.paths()[2..] {
         locking::reject_links(&backup.join(spec.physical(path)))?;
         if backup.join(spec.physical(path)).is_file()
             && hash(&exact(backup, spec.physical(path))?) != spec.hash(path)
@@ -99,8 +118,9 @@ pub(super) fn saved_originals(
     backup: &Path,
     spec: &Spec,
 ) -> Result<BTreeMap<&'static str, Vec<u8>>, String> {
-    [HOST, INDEX, IMAGE, ROUTE]
-        .into_iter()
+    spec.paths()
+        .iter()
+        .copied()
         .map(|path| {
             let source = if backup.join(spec.physical(path)).is_file() {
                 backup
@@ -112,7 +132,7 @@ pub(super) fn saved_originals(
         .collect()
 }
 
-fn write_files(root: &Path, files: &BTreeMap<&'static str, Vec<u8>>) -> Result<(), String> {
+fn write_files(root: &Path, files: &BTreeMap<&str, Vec<u8>>) -> Result<(), String> {
     for (path, bytes) in files {
         let target = root.join(path);
         fs::create_dir_all(target.parent().ok_or("invalid patch target")?)
@@ -126,7 +146,7 @@ fn write_files(root: &Path, files: &BTreeMap<&'static str, Vec<u8>>) -> Result<(
     Ok(())
 }
 
-fn rollback(root: &Path, original: &BTreeMap<&'static str, Vec<u8>>, assets: &[&str]) {
+fn rollback(root: &Path, original: &BTreeMap<&str, Vec<u8>>, assets: &[&str]) {
     for (path, bytes) in original {
         let _ = write_exact(&root.join(path), bytes);
     }
@@ -180,8 +200,11 @@ pub(super) fn apply(
         .iter()
         .map(|(path, bytes)| (*path, hash(bytes)))
         .collect();
-    let metadata = json!({"version":spec.1.version,"original":spec.manifest_original(),
-        "originalImage":spec.hash(IMAGE),"originalRoute":spec.hash(ROUTE),"patched":patched});
+    let mut metadata = json!({"version":spec.version(),"original":spec.manifest_original(),
+        "originalImage":spec.hashes.get(IMAGE),"originalRoute":spec.hash(ROUTE),"patched":patched});
+    if let Some(layout) = &spec.layout {
+        metadata["layout"] = json!(layout);
+    }
     let mut bytes = serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     let result = write_files(root, &files).and_then(|_| {
@@ -234,7 +257,7 @@ pub(super) fn update(
     for (path, bytes) in &files {
         metadata["patched"][*path] = json!(hash(bytes));
     }
-    metadata["originalImage"] = json!(spec.hash(IMAGE));
+    metadata["originalImage"] = json!(spec.hashes.get(IMAGE));
     metadata["originalRoute"] = json!(spec.hash(ROUTE));
     let mut new_manifest =
         serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
@@ -257,7 +280,7 @@ pub(super) fn restore(root: &Path, backup: &Path, spec: &Spec) -> Result<(), Str
     let metadata = manifest(backup, spec)?;
     validate_patched(root, &metadata, spec, false)?;
     validate_originals(backup, spec)?;
-    for path in [HOST, INDEX, IMAGE, ROUTE] {
+    for &path in spec.paths() {
         if backup.join(spec.physical(path)).is_file() {
             write_exact(
                 &root.join(spec.physical(path)),

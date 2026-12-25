@@ -15,14 +15,14 @@ impl Fixture {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("host");
         let backup = directory.path().join("rollback");
-        let profile = Spec::production("26.1007.21434").unwrap().1;
+        let profile = Spec::production("26.1007.21434").unwrap().profile;
         let source = BTreeMap::from([
             (HOST, format!("prefix {HOST_ANCHOR} suffix").into_bytes()),
             (INDEX, profile.index_anchor.as_bytes().to_vec()),
             (IMAGE, profile.image_anchor.as_bytes().to_vec()),
             (ROUTE, profile.route_anchor.as_bytes().to_vec()),
         ]);
-        let spec = Spec(
+        let spec = Spec::new(
             source
                 .iter()
                 .map(|(path, bytes)| (*path, hash(bytes)))
