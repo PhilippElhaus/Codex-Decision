@@ -1,12 +1,16 @@
 use super::*;
 
+#[path = "repacked_tests.rs"]
+mod repacked;
+
 const VERSION: &str = "27.102.12345";
 const RUNTIME: &str = "webview/assets/100.abcdeabcde.js";
 const ROUTER: &str = "webview/assets/async/998821.cdefabcdef.js";
 const IMAGE_FILE: &str = "webview/assets/async/386956.000000abcd.js";
 const HOST_BODY: &str = r#"this.workerBusMessageHandler.registerWebview(r);let a=r.onDidReceiveMessage(l=>{if(s.markMessageReceived(),l.type==="chunked-message-ack"){let u=newParser.safeParse(l);if(!u.success)return;this.chunkedMessageSender.acknowledge(r,u.data.transferId,u.data.sequence);return}if(l.type==="ready")"#;
 const HTML: &str = r#"<!-- PROD_CSP_TAG_HERE --><body><div id="root"></div><script type="module" src="./assets/111.999999ffff.js"></script><script type="module" src="./assets/100.abcdeabcde.js"></script></body></html>"#;
-const MAP: &str = r#"var esm=m.__rspack_esm_ids,modules=m.__webpack_modules__,map={998821:"cdefabcdef",386956:"000000abcd",253394:"1234567890"}"#;
+const MAP: &str = r#"var r={},install=m=>{var esm=m.__rspack_esm_ids,modules=m.__webpack_modules__;return modules};
+r.u=e=>"async/"+e+"."+{998821:"cdefabcdef"}[e]+".js";r.load=t=>import("./"+r.u(t)).then(install)"#;
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -30,6 +34,7 @@ impl Fixture {
         f.write("package.json", &package.to_string());
         f.write(HOST, &format!("// unrelated update\n{HOST_BODY}"));
         f.write(INDEX, HTML);
+        f.write("webview/assets/111.999999ffff.js", "export const entry=1;");
         f.write(RUNTIME, MAP);
         f.write(ROUTER, &Self::route("998821"));
         f
@@ -118,6 +123,10 @@ fn refuses_other_extensions_invalid_paths_partial_and_ambiguous_bundles() {
         "webview/assets/async/253394.1234567890.js",
         &Fixture::route("253394"),
     );
+    f.write(
+        RUNTIME,
+        &MAP.replace("{998821:", r#"{253394:"1234567890",998821:"#),
+    );
     assert!(f.select().is_none());
     assert!(!f.backup.exists() && !f.root.join(CONTROL).exists());
 }
@@ -152,6 +161,10 @@ fn rejects_changes_after_discovery_and_never_relearns_tampered_files() {
 fn only_cross_boundary_image_conversion_needs_a_verified_helper() {
     let f = Fixture::new();
     assert!(discover(VERSION, &f.root, &f.backup, true).is_none());
+    f.write(
+        RUNTIME,
+        &MAP.replace("{998821:", r#"{386956:"000000abcd",998821:"#),
+    );
     let image=format!("export const __rspack_esm_ids=[386956];export const __webpack_modules__={{{}Failed to inline local image{}",profiles::DECEMBER_18.image_anchor," ".repeat(512));
     f.write(IMAGE_FILE, &image);
     let spec = discover(VERSION, &f.root, &f.backup, true).unwrap();
@@ -170,19 +183,21 @@ fn only_cross_boundary_image_conversion_needs_a_verified_helper() {
 #[test]
 fn image_discovery_skips_large_json_modules_before_budgeting() {
     let f = Fixture::new();
-    let mut runtime = MAP.to_owned();
+    let mut entries = String::new();
+    let json = json!({"value":"x".repeat(4_000_000)});
     for id in 100..126 {
         let path = format!("webview/assets/async/{id}.1234567890.js");
-        runtime.push_str(&format!(",{id}:\"1234567890\""));
-        f.write(&path,&format!("export const __rspack_esm_ids=[{id}];export const __webpack_modules__={{xY1a(e){{e.exports=JSON.parse('{{"));
-        fs::OpenOptions::new()
-            .write(true)
-            .open(f.root.join(&path))
-            .unwrap()
-            .set_len(4_000_000)
-            .unwrap();
+        entries.push_str(&format!("{id}:\"1234567890\","));
+        f.write(&path, &format!("export const __rspack_esm_ids=[{id}];export const __webpack_modules__={{xY1a(e){{e.exports=JSON.parse('{json}')}}}};"));
     }
-    let files = rspack::candidates(&f.root, &rspack::chunks(&runtime).unwrap(), true).unwrap();
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, ROUTER);
+    let runtime = MAP.replace("{998821:", &format!("{{{entries}998821:"));
+    f.write(RUNTIME, &runtime);
+    let files = rspack::candidates(&f.root, &rspack::chunks(&runtime).unwrap()).unwrap();
+    assert_eq!(files.len(), 27);
+    let sample = files
+        .iter()
+        .find(|f| f.path.ends_with("/100.1234567890.js"))
+        .unwrap();
+    assert!(sample.data_only(&fs::read_to_string(f.root.join(&sample.path)).unwrap()));
+    assert_eq!(f.select().unwrap().physical(ROUTE), ROUTER);
 }

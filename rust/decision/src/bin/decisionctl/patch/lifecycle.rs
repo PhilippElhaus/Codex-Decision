@@ -24,9 +24,17 @@ pub(super) fn manifest(backup: &Path, spec: &Spec) -> Result<Value, String> {
     }
     if let Some(layout) = &spec.layout {
         let patched = value["patched"].as_object().unwrap();
+        let valid_hash = |v: &Value| {
+            v.as_str()
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        };
         if value["layout"] != json!(layout)
             || value["originalRoute"] != spec.hash(ROUTE)
             || value["originalImage"] != json!(spec.hashes.get(IMAGE))
+            || value
+                .get("observedImage")
+                .is_some_and(|digest| !valid_hash(digest))
+            || !patched.values().all(valid_hash)
             || patched.len() != spec.paths().len() + 3
             || !spec
                 .paths()
@@ -41,59 +49,57 @@ pub(super) fn manifest(backup: &Path, spec: &Spec) -> Result<Value, String> {
     Ok(value)
 }
 
-pub(super) fn validate_patched(
+// An interrupted refresh may have left a mixture of the recorded patch,
+// verified originals and the exact result computed from those originals.
+// A missing digest never grants ownership of an existing file.
+pub(super) fn verified_state<'a>(
     root: &Path,
     metadata: &Value,
-    spec: &Spec,
-    allow_reinstalled: bool,
-) -> Result<(), String> {
-    for (path, expected) in metadata["patched"].as_object().unwrap() {
-        if ![
-            HOST,
-            INDEX,
-            spec.physical(IMAGE),
-            spec.physical(ROUTE),
-            CONTROL,
-            SETTINGS,
-            ICON,
-        ]
-        .contains(&path.as_str())
-        {
-            return Err(format!("patched file changed: {path}"));
-        }
-        let expected = expected.as_str().ok_or("invalid patched digest")?;
-        // A host reinstall may replace reviewed upstream files or remove our
-        // added assets. An unrecognized file or link still stops the repair.
+    spec: &'a Spec,
+    wanted: Option<&BTreeMap<&str, Vec<u8>>>,
+) -> Result<BTreeMap<&'a str, Vec<u8>>, String> {
+    let owned = metadata["patched"]
+        .as_object()
+        .ok_or("invalid patched metadata")?;
+    let originals: BTreeMap<_, _> = spec
+        .paths()
+        .iter()
+        .map(|logical| (spec.physical(logical), spec.hash(logical)))
+        .collect();
+    let extras = [CONTROL, SETTINGS, ICON];
+    if owned
+        .keys()
+        .any(|key| !originals.contains_key(key.as_str()) && !extras.contains(&key.as_str()))
+    {
+        return Err("unrecognized patch target".into());
+    }
+    let mut previous = BTreeMap::new();
+    for path in originals.keys().copied().chain(extras) {
         let target = root.join(path);
         locking::reject_links(&target)?;
-        if allow_reinstalled
-            && [CONTROL, SETTINGS, ICON].contains(&path.as_str())
-            && !target.try_exists().map_err(|error| error.to_string())?
-        {
+        if extras.contains(&path) && !target.try_exists().map_err(|error| error.to_string())? {
             continue;
         }
-        let actual = hash(&exact(root, path)?);
-        if actual != expected
-            && !(allow_reinstalled
-                && spec
-                    .paths()
-                    .iter()
-                    .any(|logical| spec.physical(logical) == path && spec.hash(logical) == actual))
-        {
+        let bytes = exact(root, path)?;
+        let digest = hash(&bytes);
+        let pristine = originals
+            .get(path)
+            .is_some_and(|expected| *expected == digest);
+        let known = if let Some(value) = owned.get(path) {
+            let expected = value.as_str().ok_or("invalid patched digest")?;
+            if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("invalid patched digest".into());
+            }
+            expected == digest || wanted.and_then(|files| files.get(path)) == Some(&bytes)
+        } else {
+            false
+        };
+        if !pristine && !known {
             return Err(format!("patched file changed: {path}"));
         }
+        previous.insert(path, bytes);
     }
-    for &path in spec.paths() {
-        if metadata["patched"].get(spec.physical(path)).is_none()
-            && hash(&exact(root, spec.physical(path))?) != spec.hash(path)
-        {
-            return Err(format!(
-                "unmanaged Codex file changed: {}",
-                spec.physical(path)
-            ));
-        }
-    }
-    Ok(())
+    Ok(previous)
 }
 
 pub(super) fn validate_originals(backup: &Path, spec: &Spec) -> Result<(), String> {
@@ -132,27 +138,50 @@ pub(super) fn saved_originals(
         .collect()
 }
 
-fn write_files(root: &Path, files: &BTreeMap<&str, Vec<u8>>) -> Result<(), String> {
-    for (path, bytes) in files {
-        let target = root.join(path);
-        fs::create_dir_all(target.parent().ok_or("invalid patch target")?)
-            .map_err(|error| error.to_string())?;
-        if [CONTROL, SETTINGS, ICON].contains(path) && !target.exists() && !target.is_symlink() {
-            fs::write(target, bytes).map_err(|error| error.to_string())?;
-        } else {
-            write_exact(&target, bytes)?;
+// Check the observed bytes again at each write. On a failure undo only
+// completed writes that still contain our own result, never a peer edit.
+fn transition(
+    root: &Path,
+    before: &BTreeMap<&str, Vec<u8>>,
+    after: &BTreeMap<&str, Vec<u8>>,
+    finish: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut completed = Vec::new();
+    let result = (|| {
+        for (&path, bytes) in after {
+            let previous = before.get(path);
+            if previous == Some(bytes) {
+                continue;
+            }
+            write_checked(&root.join(path), bytes, previous.map(Vec::as_slice))?;
+            completed.push(path);
+        }
+        for (&path, bytes) in before {
+            if after.contains_key(path) {
+                continue;
+            }
+            if ![CONTROL, SETTINGS, ICON].contains(&path) || exact(root, path)? != *bytes {
+                return Err(format!("patched file changed: {path}"));
+            }
+            fs::remove_file(root.join(path)).map_err(|error| error.to_string())?;
+            completed.push(path);
+        }
+        finish()
+    })();
+    if result.is_err() {
+        for path in completed.into_iter().rev() {
+            if let Some(previous) = before.get(path) {
+                let _ = write_checked(
+                    &root.join(path),
+                    previous,
+                    after.get(path).map(Vec::as_slice),
+                );
+            } else if exact(root, path).ok().as_ref() == after.get(path) {
+                let _ = fs::remove_file(root.join(path));
+            }
         }
     }
-    Ok(())
-}
-
-fn rollback(root: &Path, original: &BTreeMap<&str, Vec<u8>>, assets: &[&str]) {
-    for (path, bytes) in original {
-        let _ = write_exact(&root.join(path), bytes);
-    }
-    for asset in assets {
-        let _ = fs::remove_file(root.join(asset));
-    }
+    result
 }
 
 // Older manifests backed up only the host and index. Before modifying an
@@ -167,7 +196,7 @@ fn save_missing_originals(
         locking::reject_links(&target)?;
         if !target.is_file() {
             fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
-            write_exact(&target, bytes)?;
+            write_checked(&target, bytes, None)?;
         }
     }
     Ok(())
@@ -180,11 +209,16 @@ pub(super) fn apply(
     spec: &Spec,
     bridges: &bridge::Bridges,
 ) -> Result<(), String> {
+    let directory = spec.rollback(root, backup)?;
+    let backup = directory.as_path();
     let exists = backup.exists();
-    if exists {
-        let _ = manifest(backup, spec)?;
+    let previous_manifest = if exists {
+        manifest(backup, spec)?;
         validate_originals(backup, spec)?;
-    }
+        Some(exact(backup, "manifest.json")?)
+    } else {
+        None
+    };
     for asset in [CONTROL, SETTINGS, ICON] {
         if root.join(asset).exists() || root.join(asset).is_symlink() {
             return Err(format!("Codex asset already exists: {asset}"));
@@ -204,24 +238,24 @@ pub(super) fn apply(
         "originalImage":spec.hashes.get(IMAGE),"originalRoute":spec.hash(ROUTE),"patched":patched});
     if let Some(layout) = &spec.layout {
         metadata["layout"] = json!(layout);
+        if let Some(digest) = &layout.observed_image {
+            metadata["observedImage"] = json!(digest);
+        }
     }
     let mut bytes = serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
-    let result = write_files(root, &files).and_then(|_| {
-        if exists {
-            write_exact(&backup.join("manifest.json"), &bytes)
-        } else {
-            fs::write(backup.join("manifest.json"), &bytes).map_err(|error| error.to_string())
-        }
-    });
-    if result.is_err() {
-        let physical = original
-            .into_iter()
-            .map(|(path, bytes)| (spec.physical(path), bytes))
-            .collect();
-        rollback(root, &physical, &[CONTROL, SETTINGS, ICON]);
-    }
-    result
+    // Persist verified originals and the expected result before touching
+    // the installation, so even a stopped first apply is recoverable.
+    write_checked(
+        &backup.join("manifest.json"),
+        &bytes,
+        previous_manifest.as_deref(),
+    )?;
+    let previous = original
+        .into_iter()
+        .map(|(path, bytes)| (spec.physical(path), bytes))
+        .collect();
+    transition(root, &previous, &files, || Ok(()))
 }
 
 pub(super) fn update(
@@ -231,28 +265,14 @@ pub(super) fn update(
     spec: &Spec,
     bridges: &bridge::Bridges,
 ) -> Result<(), String> {
+    let directory = spec.rollback(root, backup)?;
+    let backup = directory.as_path();
     let mut metadata = manifest(backup, spec)?;
-    validate_patched(root, &metadata, spec, true)?;
     validate_originals(backup, spec)?;
     let old_manifest = exact(backup, "manifest.json")?;
     let original = saved_originals(root, backup, spec)?;
     let files = changed(repo, &original, spec, bridges)?;
-    for asset in [CONTROL, SETTINGS, ICON] {
-        if metadata["patched"].get(asset).is_none()
-            && (root.join(asset).exists() || root.join(asset).is_symlink())
-        {
-            return Err(format!("Codex asset already exists: {asset}"));
-        }
-    }
-    let new_assets: Vec<&str> = [CONTROL, SETTINGS, ICON]
-        .into_iter()
-        .filter(|asset| !root.join(asset).exists())
-        .collect();
-    let previous: BTreeMap<&str, Vec<u8>> = files
-        .keys()
-        .filter(|path| root.join(path).exists())
-        .map(|path| exact(root, path).map(|bytes| (*path, bytes)))
-        .collect::<Result<_, _>>()?;
+    let previous = verified_state(root, &metadata, spec, Some(&files))?;
     save_missing_originals(backup, spec, &original)?;
     for (path, bytes) in &files {
         metadata["patched"][*path] = json!(hash(bytes));
@@ -262,38 +282,32 @@ pub(super) fn update(
     let mut new_manifest =
         serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?;
     new_manifest.push(b'\n');
-    let result = write_files(root, &files)
-        .and_then(|_| write_exact(&backup.join("manifest.json"), &new_manifest));
-    if result.is_err() {
-        for (path, bytes) in previous {
-            let _ = write_exact(&root.join(path), &bytes);
+    transition(root, &previous, &files, || {
+        if new_manifest == old_manifest {
+            return Ok(());
         }
-        for asset in new_assets {
-            let _ = fs::remove_file(root.join(asset));
-        }
-        let _ = write_exact(&backup.join("manifest.json"), &old_manifest);
-    }
-    result
+        write_checked(
+            &backup.join("manifest.json"),
+            &new_manifest,
+            Some(&old_manifest),
+        )
+    })
 }
 
 pub(super) fn restore(root: &Path, backup: &Path, spec: &Spec) -> Result<(), String> {
+    let directory = spec.rollback(root, backup)?;
+    let backup = directory.as_path();
     let metadata = manifest(backup, spec)?;
-    validate_patched(root, &metadata, spec, false)?;
     validate_originals(backup, spec)?;
-    for &path in spec.paths() {
-        if backup.join(spec.physical(path)).is_file() {
-            write_exact(
-                &root.join(spec.physical(path)),
-                &exact(backup, spec.physical(path))?,
-            )?;
+    let previous = verified_state(root, &metadata, spec, None)?;
+    let mut files = BTreeMap::new();
+    for (logical, bytes) in saved_originals(root, backup, spec)? {
+        if hash(&bytes) != spec.hash(logical) {
+            return Err(format!("rollback file changed: {logical}"));
         }
+        files.insert(spec.physical(logical), bytes);
     }
-    for asset in [CONTROL, SETTINGS, ICON] {
-        if metadata["patched"].get(asset).is_some() {
-            fs::remove_file(root.join(asset)).map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
+    transition(root, &previous, &files, || Ok(()))
 }
 
 pub fn run(action: &str, repo: &Path, extension: &Path, backup: &Path) -> Result<(), String> {

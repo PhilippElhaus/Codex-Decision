@@ -12,18 +12,18 @@ Prepared hook output does not establish delivered context or token savings. Code
 
 Current guides:
 
-- [Configure automatic requirements checks, evidence handoffs, and interrupt recovery](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/configuration.md)
+- [Configure automatic requirements checks, evidence handoffs, and interrupt recovery](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/configuration.md)
 
-- [Context ranking and Codex MCP registration](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/context-ranking.md)
-- [Failure triage in Test Explorer](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/failure-triage.md)
-- [Opt-in completion verification](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/completion-verification.md)
+- [Context ranking and Codex MCP registration](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/context-ranking.md)
+- [Failure triage in Test Explorer](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/failure-triage.md)
+- [Opt-in completion verification](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/completion-verification.md)
 
-- [Install and recover](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/setup/installation.md)
-- [Configure providers](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/setup/providers.md)
-- [Use the composer and panel](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/usage.md)
-- [Privacy](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/privacy.md)
-- [VS Code architecture and supported patch profiles](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/architecture/vscode.md)
-- [Measure effectiveness](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/operations/measurement.md)
-- [Build and verify](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/development/builds.md)
+- [Install and recover](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/setup/installation.md)
+- [Configure providers](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/setup/providers.md)
+- [Use the composer and panel](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/usage.md)
+- [Privacy](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/privacy.md)
+- [VS Code architecture and supported patch profiles](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/architecture/vscode.md)
+- [Measure effectiveness](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/operations/measurement.md)
+- [Build and verify](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/development/builds.md)
 
-From this directory, `npm test` runs the existing Node suite. Repository-level Nx commands and function-coverage collection are documented in the [test guide](https://github.com/PhilippElhaus/Codex-Decision/blob/main/tests/README.md).
+From this directory, `npm test` runs the existing Node suite. Repository-level Nx commands and function-coverage collection are documented in the [test guide](https://github.com/elhaus-tools/Codex-Decision/blob/main/tests/README.md).

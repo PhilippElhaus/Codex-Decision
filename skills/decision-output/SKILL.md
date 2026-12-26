@@ -22,7 +22,7 @@ Identify the installed plugin, selected Codex runtime, plugin data directory, an
 
 Automatic repair retries temporary installation, MCP binding, and hook-status checks. An idle connected thread needs no action. Read the phase and fixed diagnostic in **Decision Integration** rather than collecting raw subprocess output. **Check Integration (May Install Hook)** can bootstrap the bundled hook. It does not apply the UI patch or open the panel. Do not run either command during a read-only audit. Automatic repair, if enabled, runs separately at startup or after extension or settings changes. Deterministic registration, metadata, or host-build refusals need their underlying cause corrected.
 
-Use the [installation guide](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/setup/installation.md) for exact commands, recovery, and supported-platform behavior.
+Use the [installation guide](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/setup/installation.md) for exact commands, recovery, and supported-platform behavior.
 
 ## Providers and privacy
 
@@ -34,7 +34,7 @@ Built-in provider fallback starts off. Enabling it authorizes eligible evidence 
 
 Only send evidence covered by the user's task and provider authorization. Privacy guards supplement that boundary. On a surface without local hook execution, explain the limitation before suggesting settings.
 
-See [provider setup](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/setup/providers.md) and [data handling](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/privacy.md).
+See [provider setup](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/setup/providers.md) and [data handling](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/privacy.md).
 
 ## Review shortened output
 
@@ -48,11 +48,11 @@ Read the omission map. If a claim depends on omitted lines, inspect the exact sa
 
 A prepared replacement is not proof of model-context reduction or billed-token savings. Code-mode wrappers can still print an original nested return value. Report delivery and cost as unverified without consumer evidence.
 
-Use `decisionctl evaluate-quality --cases <reviewed-cases.json>` for labeled evidence-loss checks and current relevance-cutoff trials. Historical receipts remain inspectable; the retired dual-score engine is not replayed. See [filtering](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/filtering.md) and [measurement](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/operations/measurement.md).
+Use `decisionctl evaluate-quality --cases <reviewed-cases.json>` for labeled evidence-loss checks and current relevance-cutoff trials. Historical receipts remain inspectable; the retired dual-score engine is not replayed. See [filtering](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/filtering.md) and [measurement](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/operations/measurement.md).
 
 ## Advisory workflows
 
-Use **Decision: Configure Lifecycle Hooks** to inspect or change opt-ins for requested-outcome review, advisory patch checks, worker briefings, post-compaction evidence, and interrupted-operation recovery. Automatic provider use requires an enabled thread and the corresponding option. Requested-outcome review also requires completion verification. See the [settings and hook map](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/configuration.md).
+Use **Decision: Configure Lifecycle Hooks** to inspect or change opt-ins for requested-outcome review, advisory patch checks, worker briefings, post-compaction evidence, and interrupted-operation recovery. Automatic provider use requires an enabled thread and the corresponding option. Requested-outcome review also requires completion verification. See the [settings and hook map](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/configuration.md).
 
 In an enabled thread, **Triage failure** sends the selected failure from the Latest tab for a probable cause (Choice) and urgency (Score). Discovery keeps one bounded record locally. Use the original test evidence to check the assessment.
 
@@ -62,4 +62,4 @@ In an enabled thread, **Triage failure** sends the selected failure from the Lat
 
 **Decision: Configure Completion Verification** selects Off, Observe, or Enforce. It starts Off and applies to enabled sessions. Enforce can request one continuation for an explicit contradiction only when current-turn evidence is complete and unchanged. It grants no additional permissions. Do not enable automatic review or send private evidence without task authorization.
 
-See [advisory architecture](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/architecture/assistance.md) and [completion verification](https://github.com/PhilippElhaus/Codex-Decision/blob/main/docs/reference/completion-verification.md).
+See [advisory architecture](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/architecture/assistance.md) and [completion verification](https://github.com/elhaus-tools/Codex-Decision/blob/main/docs/reference/completion-verification.md).

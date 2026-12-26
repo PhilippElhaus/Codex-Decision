@@ -13,6 +13,7 @@ const runFile = promisify(execFile);
 const { version: CONTROL_VERSION, codexDecisionHookVersion: HOOK_VERSION } = require("./package.json");
 const PANEL_VERSION_KEY = "codexDecision.integration.panelControlVersion";
 const PATCH_BUSY = "Decision patch is busy; retry later";
+const RESTORE_NATIVE = "Restore the verified native Decision patch before switching to WSL, then run Decision: Repair Integration";
 const NEWER_HOOK = "Installed Decision hook is newer than this VSIX";
 const PATCH_CONFLICTS = new Set([
   "Codex asset already exists: webview/assets/decision-control.js",
@@ -74,6 +75,7 @@ function patchCommandFailure(error, action) {
   const text = [1, 2].includes(error?.code) && typeof stderr === "string" && stderr.length <= 4096 ? stderr.trim() : "";
   const diagnostic = text.startsWith("decisionctl: ") ? text.slice("decisionctl: ".length) : "";
   if (diagnostic === PATCH_BUSY) return Object.assign(new Error(PATCH_BUSY), { patchFailure: "busy" });
+  if (diagnostic === "unverified Codex image helper") return new Error(RESTORE_NATIVE);
   if (PATCH_CONFLICTS.has(diagnostic)) {
     return Object.assign(new Error("A Decision patch asset already exists; check integration before repairing"),
       { patchFailure: "asset-exists" });
@@ -210,6 +212,7 @@ function failureMessage(error) {
 
 const SAFE_FAILURES = [
   PATCH_BUSY,
+  RESTORE_NATIVE,
   "unsupported Codex extension version; revalidate the composer patch",
   "unsupported Codex assets; revalidate the composer patch",
   "Decision patch paths must not contain links", "rollback metadata changed",
@@ -511,9 +514,9 @@ function activateIntegration(vscode, context, { dataDirectory, ready = Promise.r
     try {
       for (const [parts, pattern] of [
         [[], "package.json"], [["out"], "extension.js"], [["webview"], "index.html"],
-        [["webview", "assets"], "{*.js,decision-icon.png}"],
+        [["webview", "assets"], "{*.js,*.mjs,decision-icon.png}"],
         // Rspack can replace just the router or image chunk during a reinstall.
-        [["webview", "assets", "async"], "[0-9]*.*.js"],
+        [["webview", "assets", "async"], "{*.js,*.mjs}"],
       ]) {
         const base = parts.length ? vscode.Uri.joinPath(root, ...parts) : root;
         const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, pattern));

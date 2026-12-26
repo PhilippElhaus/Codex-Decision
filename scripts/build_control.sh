@@ -10,6 +10,7 @@ if [ -e "$destination" ]; then
     exit 2
 fi
 "$repo_root/scripts/build_hook.sh"
+python3 -B "$repo_root/scripts/verify_packages.py" --runtimes all
 stage="$repo_root/.local/submission/integrated-control-$version"
 python3 "$repo_root/scripts/stage_control.py" "$stage"
 cd "$stage"

@@ -1,13 +1,13 @@
 {
   "name": "codex-decision",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Tool output filtering, requirement and patch checks, evidence handoffs, and interrupted-operation recovery.",
   "author": {
     "name": "Philipp Elhaus",
     "url": "https://github.com/PhilippElhaus"
   },
-  "homepage": "https://github.com/PhilippElhaus/Codex-Decision",
-  "repository": "https://github.com/PhilippElhaus/Codex-Decision",
+  "homepage": "https://github.com/elhaus-tools/Codex-Decision",
+  "repository": "https://github.com/elhaus-tools/Codex-Decision",
   "license": "MIT",
   "keywords": [
     "codex",
@@ -28,7 +28,7 @@
       "Local lifecycle hooks",
       "Tool-output evidence review"
     ],
-    "websiteURL": "https://github.com/PhilippElhaus/Codex-Decision",
+    "websiteURL": "https://github.com/elhaus-tools/Codex-Decision",
     "defaultPrompt": [
       "Help me set up Codex Decision for test logs.",
       "Check whether this Decision-shortened result kept the evidence I need."

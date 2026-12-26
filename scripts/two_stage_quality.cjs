@@ -48,8 +48,11 @@ async function main() {
   if (!Number.isInteger(relevantMax) || relevantMax < 0 || relevantMax > 100) throw new Error("Relevance cutoff must be an integer from 0 to 100");
   if (![maxCalls,maxTokens].every(value=>Number.isInteger(value)&&value>0)) throw new Error("Evaluation budgets must be positive integers");
   await fs.mkdir(out, { recursive: true, mode: 0o700 });
-  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "decision-two-stage-"));
-  if (temporary.startsWith("/mnt/d/")) throw new Error("Temporary work must be off D:");
+  // Windows can return an 8.3 alias for TEMP. Use the same canonical spelling
+  // for creation and the existing cleanup check, and check the drive first.
+  const temporaryRoot = await fs.realpath(os.tmpdir());
+  if (/^(?:d:[\\/]|\/mnt\/d(?:\/|$))/i.test(temporaryRoot)) throw new Error("Temporary work must be off D:");
+  const temporary = await fs.mkdtemp(path.join(temporaryRoot, "decision-two-stage-"));
   let current, calls = 0, totalCalls = 0, forwardedCalls = 0, inputTokens = 0, outputTokens = 0, abortReason = null;
   let providerResponses = 0, caseProxyFailures = [], unknownUsageCalls = 0;
   let caseForwardedCalls = 0, caseProviderResponses = 0;
@@ -241,7 +244,7 @@ async function main() {
       const labeled = receipt?.decisions.filter(row => typeof row.p_task_relevant === "number" &&
         (routine.has(row.number) || requiredLines.includes(row.number))) || [];
       const routineKept = labeled.filter(row => routine.has(row.number) && row.action !== "omit").length;
-      const originals=files.filter(file=>file.startsWith("outputs/")&&file.endsWith(".txt"));
+      const originals=files.filter(file=>file.startsWith("outputs"+path.sep)&&file.endsWith(".txt"));
       const originalExact=originals.length ? (await fs.readFile(path.join(data,originals[0]),"utf8"))===projectedSource : null;
       const typedEnvelope=typeof event.tool_response!=="string";
       const originalEnvelope=typedEnvelope&&originals.length ? JSON.parse(await fs.readFile(path.join(data,originals[0].replace(/\.txt$/,".json")),"utf8")) : null;

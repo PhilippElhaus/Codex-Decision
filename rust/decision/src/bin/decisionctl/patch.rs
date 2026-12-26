@@ -115,18 +115,33 @@ fn exact(root: &Path, relative: &str) -> Result<Vec<u8>, String> {
     crate::files::read(&path, ASSET_LIMIT)
 }
 
-fn write_exact(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_checked(path: &Path, bytes: &[u8], previous: Option<&[u8]>) -> Result<(), String> {
+    use std::io::Write;
     locking::reject_links(path)?;
     let temp = path.with_file_name(format!(
         "{}.decision-temporary",
         path.file_name().unwrap().to_string_lossy()
     ));
-    if temp.exists() || temp.is_symlink() {
-        return Err("Decision patch temporary file already exists".into());
-    }
-    fs::write(&temp, bytes).map_err(|error| error.to_string())?;
-    let result = fs::rename(&temp, path).map_err(|error| error.to_string());
-    if result.is_err() {
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|error| format!("Decision patch temporary file unavailable: {error}"))?;
+    let result = (|| {
+        file.write_all(bytes).map_err(|error| error.to_string())?;
+        drop(file);
+        locking::reject_links(path)?;
+        if let Some(expected) = previous {
+            if crate::files::read(path, ASSET_LIMIT)? != expected {
+                return Err("Codex asset changed during patch".into());
+            }
+            fs::rename(&temp, path).map_err(|error| error.to_string())
+        } else {
+            // Publish a complete new file without replacing an intervening one.
+            fs::hard_link(&temp, path).map_err(|error| error.to_string())
+        }
+    })();
+    if result.is_err() || previous.is_none() {
         let _ = fs::remove_file(&temp);
     }
     result
@@ -160,5 +175,5 @@ mod status_tests;
 #[path = "patch/tests.rs"]
 mod tests;
 
-use bridge::changed;
+use adaptive::changed;
 pub use lifecycle::run;

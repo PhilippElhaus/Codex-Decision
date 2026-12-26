@@ -1,6 +1,6 @@
 # Build and verify packages
 
-Build from the repository root. Production packages need fresh Windows x86_64 and Linux x86_64 binaries from the same source revision.
+Build from the repository root with Python 3.12 and stable Rust. Production packages need fresh Windows x86_64 and Linux x86_64 binaries from the same source revision.
 
 1. On Windows, use an existing MSVC Rust toolchain:
 
@@ -23,11 +23,58 @@ The `verification` Cargo profile uses optimized packing with debug assertions an
 
 CI builds Windows binaries in its Windows job. The package job downloads those binaries from the same run, builds Linux production binaries, and verifies both archives. Validation artifacts remain available for seven days. CI does not publish a release.
 
+### Public release privacy
+
+Both native build scripts use [build_release.py](../../scripts/build_release.py).
+It keeps the effective Cargo flags and adds Rust path remapping for the
+profile, Cargo sources and dependencies, compiler, checkout, temporary
+files and output directory. On Windows it also maps the C compiler's
+source paths. Raw compiler commands and diagnostics can contain local paths.
+Keep them out of release logs.
+
+The scripts check each runtime pair before copying it. The package builders
+check all four files and then inspect the actual ZIP and VSIX members.
+After collecting both packages, verify the release inputs together.
+
+```sh
+python3 -B scripts/verify_packages.py --runtimes all \
+  --plugin .local/submission/codex-decision-0.21.1.zip \
+  --vsix .local/submission/codex-decision-0.21.1.vsix
+```
+
+If a path check fails, hold both archives and rebuild the affected runtime
+from the reviewed source with the compiler mappings in place. Keep public
+authorship and license files. Signal verifies the exact standalone ZIP
+inventory, including all four binaries, against the installed plugin. Use
+the same plugin bytes in both packages.
+
+## Transfer and rollback
+
+Keep the verified `v0.21.0` archives and per-host patch originals. Publish
+the migration ZIP and VSIX from one reviewed revision under the original
+owner before transfer. Check the stable client under both owners against
+repository ID `1389646078`, retaining release and asset IDs, sizes and
+SHA-256 values. Stop if the repository ID, access or package identity changes.
+Never replace a published tag.
+
+An [older client may need one manual VSIX installation](../setup/installation.md#github-updates).
+Install the companion per workspace host. It includes the plugin. Preserve
+the existing trust records and caches. Confirm installed and loaded versions
+separately after the user's reload and in a new thread.
+
+If qualification fails, leave the native UI and working hook in place.
+For rollback, stop automatic repair before using the matching CLI's
+`patch-webview restore` with that host's original extension path, control
+root and verified rollback directory. If any file conflicts, stop and retain
+the originals. Recover the previous matching VSIX and plugin snapshot together.
+Avoid downgrading an active shared hook or restoring another companion's files.
+Reconcile the current owner, published tag and selected versions before retrying.
+
 Before a Windows release, run the noninteractive packaged-runtime check:
 
 ```powershell
 pwsh -NoProfile -File vscode-control/scripts/windows_background_smoke.ps1 `
-  -Vsix .local/submission/codex-decision-0.21.0.vsix `
+  -Vsix .local/submission/codex-decision-0.21.1.vsix `
   -HostExtension '<absolute-installed-Codex-extension>'
 ```
 

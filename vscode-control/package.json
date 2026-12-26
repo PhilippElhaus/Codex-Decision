@@ -2,14 +2,14 @@
   "name": "codex-decision-control",
   "displayName": "Codex Decision",
   "description": "Integrated Decision hook, session controls, and automatic Codex UI repair",
-  "version": "0.21.0",
-  "codexDecisionHookVersion": "0.21.0",
+  "version": "0.21.1",
+  "codexDecisionHookVersion": "0.21.1",
   "publisher": "elhaus-labs",
   "license": "MIT",
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/PhilippElhaus/Codex-Decision.git"
+    "url": "https://github.com/elhaus-tools/Codex-Decision.git"
   },
   "private": true,
   "main": "./extension.js",

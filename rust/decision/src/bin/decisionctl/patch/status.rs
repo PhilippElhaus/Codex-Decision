@@ -8,6 +8,8 @@ pub(super) fn read(
     spec: &Spec,
     bridges: &bridge::Bridges,
 ) -> Result<&'static str, String> {
+    let directory = spec.rollback(root, backup)?;
+    let backup = directory.as_path();
     let pristine = lifecycle::originals(root, spec)?
         .iter()
         .all(|(path, bytes)| hash(bytes) == spec.hash(path));
@@ -28,32 +30,12 @@ pub(super) fn read(
         }
     }
     let metadata = lifecycle::manifest(backup, spec)?;
-    lifecycle::validate_patched(root, &metadata, spec, true)?;
     lifecycle::validate_originals(backup, spec)?;
     let original = lifecycle::saved_originals(root, backup, spec)?;
     let wanted = changed(repo, &original, spec, bridges)?;
-    let mut current = true;
-    for (path, bytes) in wanted {
-        if metadata["patched"].get(path).is_some() {
-            current &= root.join(path).exists() && exact(root, path)? == bytes;
-        } else {
-            current = false;
-            if [CONTROL, SETTINGS, ICON].contains(&path) {
-                if root.join(path).exists() || root.join(path).is_symlink() {
-                    return Err(format!("Codex asset already exists: {path}"));
-                }
-            } else if hash(&exact(root, path)?)
-                != spec.hash(if path == spec.physical(IMAGE) {
-                    IMAGE
-                } else if path == spec.physical(ROUTE) {
-                    ROUTE
-                } else {
-                    path
-                })
-            {
-                return Err(format!("unmanaged Codex file changed: {path}"));
-            }
-        }
-    }
+    let installed = lifecycle::verified_state(root, &metadata, spec, Some(&wanted))?;
+    let current = wanted.iter().all(|(path, bytes)| {
+        installed.get(path) == Some(bytes) && metadata["patched"][*path] == hash(bytes)
+    });
     Ok(if current { "ready" } else { "outdated" })
 }

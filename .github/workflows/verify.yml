@@ -40,13 +40,18 @@ jobs:
           tests/unit/assistance_client.test.cjs tests/unit/mcp_binding.test.cjs tests/unit/delivery_report.test.cjs tests/integration/assistance.test.cjs
           tests/unit/retained_activity.test.cjs tests/unit/windows_write.test.cjs
           tests/integration/integration_repair.test.cjs tests/integration/private_paths.test.cjs
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Build production Windows runtime
         run: pwsh -NoProfile -File scripts/build_hook_windows.ps1
       - name: Save production Windows runtime
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-runtime
-          path: hooks/bin/windows-x86_64/*.exe
+          path: |
+            hooks/bin/windows-x86_64/decision-hook.exe
+            hooks/bin/windows-x86_64/decisionctl.exe
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -159,13 +164,21 @@ jobs:
         run: ./scripts/build_submission.sh
       - name: Build and verify integrated VSIX
         run: ./scripts/build_control.sh
+      - name: Verify the exact publication pair against both native runtimes
+        id: verified-release
+        run: |
+          version=$(node -p 'require("./vscode-control/package.json").version')
+          python3 -B scripts/verify_packages.py --runtimes all \
+            --plugin ".local/submission/codex-decision-$version.zip" \
+            --vsix ".local/submission/codex-decision-$version.vsix"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Save verified packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-packages
           path: |
-            .local/submission/codex-decision-*.zip
-            .local/submission/codex-decision-*.vsix
+            .local/submission/codex-decision-${{ steps.verified-release.outputs.version }}.zip
+            .local/submission/codex-decision-${{ steps.verified-release.outputs.version }}.vsix
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

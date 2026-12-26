@@ -103,6 +103,7 @@ test("native Windows patches with the native checker and literal Windows paths w
 test("unknown versions, changed hosts, and malformed checker output cannot trigger a mutation", async () => {
   for (const [diagnostic, message] of [
     ["unsupported Codex extension version; revalidate the composer patch", /unsupported Codex extension version/],
+    ["unverified Codex image helper", /Restore the verified native Decision patch.*Repair Integration/],
     ["patched file changed: out/extension.js", /did not match the verified patch/],
   ]) {
     const setup = fixture([patchError(diagnostic)]);
@@ -687,9 +688,9 @@ test("startup and in-place file events recheck quietly until the patch verifier 
     const hostWatcher = watchers.find(watcher => watcher.pattern.pattern === "extension.js");
     const assets = path.win32.join(setup.options.host.extensionUri, "webview", "assets");
     const chunkWatcher = watchers.find(watcher => watcher.pattern.base === path.win32.join(assets, "async"));
-    assert.equal(chunkWatcher.pattern.pattern, "[0-9]*.*.js");
+    assert.equal(chunkWatcher.pattern.pattern, "{*.js,*.mjs}");
     assert.ok(watchers.some(watcher => watcher.pattern.base === assets &&
-      watcher.pattern.pattern === "{*.js,decision-icon.png}"));
+      watcher.pattern.pattern === "{*.js,*.mjs,decision-icon.png}"));
     hostWatcher.create();
     await waitFor(() => extension.integration.integrationFault);
     assert.match(extension.integration.integrationFault, /modified.*\/hooks/);

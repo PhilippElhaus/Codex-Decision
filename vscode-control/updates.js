@@ -2,6 +2,7 @@
 
 const https = require("node:https");
 const fs = require("node:fs/promises");
+const { constants, lstatSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
@@ -9,10 +10,11 @@ const { createHash } = require("node:crypto");
 // The callback API also resolves Windows RAM drives that native realpath rejects.
 const realpath = promisify(require("node:fs").realpath);
 const { version: CURRENT_VERSION, publisher, name } = require("./package.json");
-const { readFileRecord, validateDirectoryPath } = require("./private-records");
+const { readFileRecord, parseUniqueJson, validateDirectoryPath } = require("./private-records");
 const CONTROL_ID = `${publisher}.${name}`;
-const RELEASE_API = "https://api.github.com/repos/PhilippElhaus/Codex-Decision/releases/latest";
-const RELEASE_BASE = "https://github.com/PhilippElhaus/Codex-Decision/releases/download/";
+const REPOSITORY_ID = 1389646078;
+const RELEASES = "https://api.github.com/repositories/" + REPOSITORY_ID + "/releases";
+const RELEASE_API = RELEASES + "/latest";
 const MAX_VSIX_BYTES = 50_000_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;
@@ -33,45 +35,78 @@ function newer(actual, expected) {
 }
 
 // An activated Extension object can keep its old version after a CLI install.
-// Consult the profile's selection, since several VSIX versions can coexist on disk.
+// Only the current profile's exact selection and manifest establish the version.
+function matchingLocation(location, directory) {
+  if (location === undefined) return true;
+  if (!location || typeof location !== "object" || location.authority || location.query || location.fragment ||
+      (location.scheme !== undefined && location.scheme !== "file")) return false;
+  const paths = [location.fsPath, location.path].filter(value => value !== undefined);
+  return paths.length > 0 && paths.every(value => {
+    if (typeof value !== "string" || value.split(/[\\/]/).includes("..")) return false;
+    const local = process.platform === "win32" ? value.replace(/^\/([a-z]:\/)/i, "$1") : value;
+    return path.isAbsolute(local) && path.relative(directory, local) === "";
+  });
+}
+
+async function profileRecord(filename, limit) {
+  const before = await fs.lstat(filename, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n) return null;
+  const record = await readFileRecord(filename, limit);
+  if (!record) return null;
+  return { bytes: record.bytes, unchanged() {
+    const after = lstatSync(filename, { bigint: true });
+    return after.isFile() && after.nlink === 1n && before.dev === after.dev && before.ino === after.ino &&
+      before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs && before.size === after.size;
+  } };
+}
+
 async function registeredControlVersion(context) {
   try {
-    const loaded = context.extensionUri?.fsPath;
+    const loaded = context.extensionUri?.fsPath ?? context.extensionPath;
     const storage = context.globalStorageUri?.fsPath;
     if (!loaded || !storage || !path.isAbsolute(loaded) || !path.isAbsolute(storage) ||
-        !path.basename(loaded).startsWith(CONTROL_ID + "-") || path.basename(storage) !== CONTROL_ID ||
-        path.basename(path.dirname(storage)) !== "globalStorage") return null;
+        (context.extensionPath && path.relative(loaded, context.extensionPath) !== "") ||
+        !path.basename(loaded).startsWith(CONTROL_ID + "-") ||
+        !stableVersion(path.basename(loaded).slice(CONTROL_ID.length + 1)) ||
+        path.basename(storage) !== CONTROL_ID || path.basename(path.dirname(storage)) !== "globalStorage") return null;
     const profile = path.dirname(path.dirname(storage));
     const root = path.dirname(loaded);
+    await validateDirectoryPath(storage);
+    await validateDirectoryPath(root);
     let registry;
     if (path.basename(profile) === "User") {
-      // Named profiles may share default global storage but select different extensions.
-      const profiles = await fs.readdir(path.join(profile, "profiles"), { withFileTypes: true })
+      // Global storage may be shared. Never guess which named profile is active.
+      if (!(await fs.lstat(profile)).isDirectory()) return null;
+      const named = path.join(profile, "profiles");
+      await validateDirectoryPath(named);
+      const profiles = await fs.readdir(named, { withFileTypes: true })
         .catch(error => { if (error.code === "ENOENT") return []; throw error; });
       if (profiles.some(entry => entry.name !== "builtin" && (entry.isDirectory() || entry.isSymbolicLink()))) return null;
       registry = path.join(root, "extensions.json");
-    } else if (path.basename(path.dirname(profile)) === "profiles") {
+    } else if (path.basename(path.dirname(profile)) === "profiles" &&
+        path.basename(path.dirname(path.dirname(profile))) === "User" && path.basename(profile) !== "builtin") {
       registry = path.join(profile, "extensions.json");
     } else return null;
-    await validateDirectoryPath(path.dirname(registry));
-    const record = await readFileRecord(registry, 4_000_000);
+    const record = await profileRecord(registry, 4_000_000);
     if (!record) return null;
-    const rows = JSON.parse(record.bytes).filter(row => row?.identifier?.id === CONTROL_ID);
-    if (rows.length !== 1) return null;
+    const rows = parseUniqueJson(record.bytes).filter(row => row?.identifier?.id?.toLowerCase() === CONTROL_ID);
+    if (rows.length !== 1 || rows[0].identifier.id !== CONTROL_ID) return null;
     const { version, relativeLocation, location } = rows[0];
-    if (!stableVersion(version) || relativeLocation !== `${CONTROL_ID}-${version}`) return null;
+    if (!stableVersion(version) || relativeLocation !== CONTROL_ID + "-" + version) return null;
     const directory = path.join(root, relativeLocation);
-    if (location?.fsPath && path.relative(directory, location.fsPath) !== "") return null;
+    if (!matchingLocation(location, directory)) return null;
     await validateDirectoryPath(directory);
-    const manifest = await readFileRecord(path.join(directory, "package.json"), 256_000);
+    const manifest = await profileRecord(path.join(directory, "package.json"), 256_000);
     if (!manifest) return null;
-    const installed = JSON.parse(manifest.bytes);
-    return installed.publisher === publisher && installed.name === name && installed.version === version ? version : null;
+    const installed = parseUniqueJson(manifest.bytes);
+    return installed.publisher === publisher && installed.name === name && installed.version === version &&
+      manifest.unchanged() && record.unchanged() ? version : null;
   } catch { return null; }
 }
 
 function releaseCandidate(release, currentVersion = CURRENT_VERSION) {
-  if (!release || release.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string") {
+  if (!release || release.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string" ||
+      ("repository_id" in release && release.repository_id !== REPOSITORY_ID)) {
     throw refusal("GitHub did not return a stable Decision release");
   }
   const version = release.tag_name.replace(/^v/, "");
@@ -83,19 +118,30 @@ function releaseCandidate(release, currentVersion = CURRENT_VERSION) {
   const assets = Array.isArray(release.assets) ? release.assets.filter(asset => asset?.name === name) : [];
   if (assets.length !== 1) throw refusal("The Decision release does not contain one matching VSIX");
   const asset = assets[0];
-  const url = `${RELEASE_BASE}${release.tag_name}/${name}`;
-  if (asset.browser_download_url !== url || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > MAX_VSIX_BYTES ||
+  // Owner names can change or be reused. Only the repository and asset IDs
+  // select a download. A browser link is optional descriptive metadata.
+  const browser = asset.browser_download_url;
+  if (asset.state !== "uploaded" || !Number.isSafeInteger(asset.id) || asset.id < 1 ||
+      (browser !== undefined && (typeof browser !== "string" ||
+        !/^https:\/\/github\.com\/[a-z0-9-]+\/Codex-Decision\/releases\/download\//i.test(browser) ||
+        browser.split("/").slice(5).join("/") !== "releases/download/" + release.tag_name + "/" + name)) ||
+      !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > MAX_VSIX_BYTES ||
       typeof asset.digest !== "string" || !/^sha256:[a-fA-F0-9]{64}$/.test(asset.digest)) {
     throw refusal("The Decision VSIX has invalid download metadata or no SHA-256 digest");
   }
+  const url = RELEASES + "/assets/" + asset.id;
   return { version, name, url, size: asset.size, sha256: asset.digest.slice(7).toLowerCase() };
 }
 
-function safeUrl(value, initial, asset) {
+function safeUrl(value, redirects, asset) {
   let url;
   try { url = new URL(value); } catch { throw refusal("GitHub update redirected to an invalid URL"); }
-  if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" || url.hash ||
-      !(url.href === initial || asset && ["release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(url.hostname))) {
+  const id = value.slice((RELEASES + "/assets/").length);
+  const initial = asset ? /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) &&
+    value === RELEASES + "/assets/" + id : value === RELEASE_API;
+  const cdn = asset && ["release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(url.hostname);
+  if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash ||
+      !(redirects === 0 ? initial : cdn)) {
     throw refusal("GitHub update redirected outside its release download hosts");
   }
   return url;
@@ -107,7 +153,7 @@ async function requestBytes(initial, { maxBytes, asset = false, timeoutMs = 30_0
   const deadline = Date.now() + timeoutMs;
   let next = initial;
   for (let redirects = 0; redirects <= 3; redirects += 1) {
-    const url = safeUrl(next, initial, asset);
+    const url = safeUrl(next, redirects, asset);
     if (signal?.aborted) throw cancelled();
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw refusal("GitHub update request timed out");
@@ -129,7 +175,7 @@ async function requestBytes(initial, { maxBytes, asset = false, timeoutMs = 30_0
           response = incoming;
           if ([301, 302, 303, 307, 308].includes(incoming.statusCode)) {
             let redirect;
-            try { redirect = new URL(incoming.headers.location, url).href; }
+            try { redirect = new URL(incoming.headers.location).href; }
             catch { finish(refusal("GitHub update returned an invalid redirect")); return; }
             incoming.destroy();
             finish(null, { redirect });
@@ -148,7 +194,12 @@ async function requestBytes(initial, { maxBytes, asset = false, timeoutMs = 30_0
             if (length > maxBytes) finish(refusal("GitHub update response exceeds the size limit"));
             else chunks.push(chunk);
           });
-          incoming.on("end", () => finish(null, { bytes: Buffer.concat(chunks, length) }));
+          incoming.on("end", () => {
+            if (incoming.complete === false || (incoming.headers["content-length"] !== undefined &&
+                Number(incoming.headers["content-length"]) !== length)) {
+              finish(refusal("GitHub update response was interrupted"));
+            } else finish(null, { bytes: Buffer.concat(chunks, length) });
+          });
         });
         request.on("error", () => finish(refusal("GitHub update request failed")));
       } catch { finish(refusal("GitHub update request failed")); }
@@ -181,43 +232,61 @@ async function downloadRelease(candidate, options = {}) {
   if (bytes.length !== candidate.size || createHash("sha256").update(bytes).digest("hex") !== candidate.sha256) {
     throw refusal("The downloaded Decision VSIX does not match GitHub's SHA-256 digest and size");
   }
+  if (!require("./update-vsix").matchesRelease(bytes, candidate.version)) {
+    throw refusal("The downloaded Decision VSIX has an invalid publisher, name, version or archive");
+  }
   const root = await temporaryRoot(options.tempRoot);
   const directory = await fs.mkdtemp(path.join(root, "codex-decision-update-"));
   const filename = path.join(directory, candidate.name);
+  const verify = async () => {
+    if (await temporaryRoot(root) !== root || path.dirname(directory) !== root ||
+        !(await fs.lstat(directory)).isDirectory()) throw refusal("Decision update temporary path changed");
+    const changed = () => refusal("Decision update temporary VSIX changed");
+    const same = info => info.isFile() && info.nlink === 1n && info.size === BigInt(candidate.size) &&
+      original && info.dev === original.dev && info.ino === original.ino;
+    if (!same(await fs.lstat(filename, { bigint: true }))) throw changed();
+    const file = await fs.open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+    const hash = createHash("sha256");
+    let before;
+    try {
+      before = await file.stat({ bigint: true });
+      if (!same(before)) throw changed();
+      const buffer = Buffer.alloc(64 * 1024);
+      for (let offset = 0; offset < candidate.size;) {
+        const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, candidate.size - offset), offset);
+        if (!bytesRead) throw changed();
+        hash.update(buffer.subarray(0, bytesRead));
+        offset += bytesRead;
+      }
+    } finally { await file.close(); }
+    if (hash.digest("hex") !== candidate.sha256) throw changed();
+    // Recheck synchronously after the last asynchronous profile read, before
+    // granting VS Code the path. Do not retain open handles through install.
+    return () => {
+      const after = lstatSync(filename, { bigint: true });
+      if (!same(after) || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) throw changed();
+    };
+  };
   const cleanup = async () => {
     if (await temporaryRoot(root) !== root || path.dirname(directory) !== root ||
-        !(await fs.lstat(directory)).isDirectory() || (await fs.lstat(directory)).isSymbolicLink()) {
-      throw refusal("Decision update temporary cleanup path changed");
-    }
+        !(await fs.lstat(directory)).isDirectory()) throw refusal("Decision update temporary cleanup path changed");
     const entries = await fs.readdir(directory);
     if (entries.some(entry => entry !== candidate.name)) throw refusal("Decision update temporary directory contains unknown files");
     if (entries.length) {
-      const info = await fs.lstat(filename);
-      if (!info.isFile() || info.isSymbolicLink() || info.size !== candidate.size) throw refusal("Decision update temporary VSIX changed");
-      const file = await fs.open(filename, "r");
-      const hash = createHash("sha256");
-      try {
-        const buffer = Buffer.alloc(64 * 1024);
-        let offset = 0;
-        while (offset < candidate.size) {
-          const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, candidate.size - offset), offset);
-          if (!bytesRead) throw refusal("Decision update temporary VSIX changed");
-          hash.update(buffer.subarray(0, bytesRead));
-          offset += bytesRead;
-        }
-      } finally { await file.close(); }
-      const after = await fs.lstat(filename);
-      if (!after.isFile() || after.isSymbolicLink() || after.size !== info.size || after.ino !== info.ino ||
-          after.dev !== info.dev || after.mtimeMs !== info.mtimeMs || hash.digest("hex") !== candidate.sha256) {
-        throw refusal("Decision update temporary VSIX changed");
-      }
+      const confirm = await verify();
+      confirm();
       await fs.unlink(filename);
     }
     await fs.rmdir(directory);
   };
+  let original;
   try {
-    await fs.writeFile(filename, bytes, { flag: "wx", mode: 0o600 });
-    return { filename, cleanup };
+    const file = await fs.open(filename, "wx", 0o600);
+    try {
+      await file.writeFile(bytes);
+      original = await file.stat({ bigint: true });
+    } finally { await file.close(); }
+    return { filename, verify, cleanup };
   } catch (error) { await cleanup(); throw error; }
 }
 
@@ -231,11 +300,13 @@ function activateUpdates(vscode, context, options = {}) {
   const enabled = () => vscode.workspace.getConfiguration("codexDecision").get("autoUpdate", true) !== false;
   const production = vscode.ExtensionMode?.Production != null && context.extensionMode === vscode.ExtensionMode.Production;
   const loadedVersion = options.currentVersion || CURRENT_VERSION;
-  let installedVersion = loadedVersion;
   const readInstalledVersion = options.installedControlVersion || (() => registeredControlVersion(context));
   async function installedControlVersion() {
     const version = await readInstalledVersion();
-    return newer(version, installedVersion) ? version : installedVersion;
+    if (!stableVersion(version) || !stableVersion(loadedVersion) || newer(loadedVersion, version)) {
+      throw refusal("Decision could not verify the active profile's installed extension. Check the profile and reload VS Code.");
+    }
+    return version;
   }
   output.appendLine(`Decision updater loaded for control ${loadedVersion}.`);
   let inFlight = null, controller = null, disposed = false, activeManual = false;
@@ -288,18 +359,23 @@ function activateUpdates(vscode, context, options = {}) {
       let downloaded;
       let completed = false;
       try {
-        output.appendLine(`Checking GitHub releases for an update to Decision ${installedVersion}.`);
         await record(false);
+        const initial = await installedControlVersion();
+        if (disposed || signal.aborted) throw cancelled();
+        output.appendLine(`Checking GitHub releases for an update to Decision ${initial}.`);
         const bytes = await request(RELEASE_API, { maxBytes: 1_000_000, signal });
         let release;
         try { release = JSON.parse(bytes.toString("utf8")); } catch { throw refusal("GitHub returned invalid Decision release metadata"); }
-        let selected = await installedControlVersion();
-        const candidate = releaseCandidate(release, selected);
+        const candidate = releaseCandidate(release, initial);
+        let confirm;
         // A peer window can finish installing while the release asset is downloading.
         if (candidate) {
           downloaded = await download(candidate, { request, signal, tempRoot: options.tempRoot });
-          selected = await installedControlVersion();
+          if (disposed || signal.aborted || !manual && !enabled()) throw cancelled();
+          confirm = await downloaded.verify();
         }
+        const selected = await installedControlVersion();
+        if (newer(initial, selected)) throw refusal("Decision's profile selection changed. Reload VS Code before retrying.");
         if (disposed || signal.aborted || !manual && !enabled()) throw cancelled();
         if (!candidate || !newer(candidate.version, selected)) {
           completed = true;
@@ -311,8 +387,13 @@ function activateUpdates(vscode, context, options = {}) {
           return { status: "current", version: selected };
         }
         // A Uri selects VSIX installation. A string would select a Marketplace ID.
-        await vscode.commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(downloaded.filename));
-        installedVersion = candidate.version;
+        const uri = vscode.Uri.file(downloaded.filename);
+        confirm();
+        await vscode.commands.executeCommand("workbench.extensions.installExtension", uri);
+        const installedVersion = await installedControlVersion();
+        if (installedVersion !== candidate.version) {
+          throw refusal("Decision could not confirm installation in this profile. Check the installed version before retrying.");
+        }
         completed = true;
         output.appendLine(`Decision ${installedVersion} was installed from its verified GitHub release VSIX. Reload VS Code to activate it.`);
         if (!disposed) notify("showInformationMessage", `Decision ${installedVersion} is installed. Reload VS Code to activate the update.`, "Reload Window");

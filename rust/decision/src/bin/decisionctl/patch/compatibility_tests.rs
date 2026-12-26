@@ -47,6 +47,34 @@ impl Fixture {
 }
 
 #[test]
+fn native_reviewed_profiles_leave_the_image_alone_unless_already_owned() {
+    let fixture = Fixture::new();
+    let native = reviewed(fixture.spec.clone(), false, None);
+    assert!(!native.paths().contains(&IMAGE));
+    let image = fixture.root.join(fixture.spec.physical(IMAGE));
+    fs::remove_file(&image).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bridges = bridge::Bridges {
+        image: String::new(),
+        marketplace: String::new(),
+    };
+    lifecycle::apply(&repo, &fixture.root, &fixture.backup, &native, &bridges).unwrap();
+    let manifest = lifecycle::manifest(&fixture.backup, &native).unwrap();
+    assert!(!reviewed(fixture.spec.clone(), false, Some(&manifest))
+        .paths()
+        .contains(&IMAGE));
+    lifecycle::restore(&fixture.root, &fixture.backup, &native).unwrap();
+    assert!(!image.exists());
+    assert!(reviewed(fixture.spec.clone(), true, None)
+        .paths()
+        .contains(&IMAGE));
+    let previous = json!({"originalImage":fixture.spec.hash(IMAGE)});
+    assert!(reviewed(fixture.spec.clone(), false, Some(&previous))
+        .paths()
+        .contains(&IMAGE));
+}
+
+#[test]
 fn preview_profile_pins_its_changed_entry_and_plugin_module() {
     let preview = Spec::production("26.51021.22027").unwrap();
     let stable = Spec::production("26.1021.22027").unwrap();

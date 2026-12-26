@@ -11,10 +11,11 @@ const test = require("node:test");
 const { activateUpdates, registeredControlVersion, releaseCandidate, downloadRelease, requestBytes, temporaryRoot, RELEASE_API } = require("../../vscode-control/updates");
 const control = require("../../vscode-control/package.json");
 
-const vsix = Buffer.from("synthetic verified Decision VSIX");
+const archive = require("../support/update-vsix.cjs");
+const vsix = archive();
 function release(version = "0.16.0") {
   const name = `codex-decision-${version}.vsix`;
-  return { tag_name: `v${version}`, draft: false, prerelease: false, assets: [{ name, size: vsix.length,
+  return { tag_name: `v${version}`, draft: false, prerelease: false, assets: [{ name, id: 76, state: "uploaded", size: vsix.length,
     browser_download_url: `https://github.com/PhilippElhaus/Codex-Decision/releases/download/v${version}/${name}`,
     digest: `sha256:${createHash("sha256").update(vsix).digest("hex")}` }] };
 }
@@ -23,13 +24,13 @@ async function fixture(operation) {
   try { await operation(root); } finally { await fs.rm(root, { recursive: true }); }
 }
 
-async function profileFixture(root) {
+async function profileFixture(root, loaded = control.version) {
   const id = `${control.publisher}.${control.name}`;
   const extensions = path.join(root, "extensions");
   const user = path.join(root, "User");
   const profile = path.join(user, "profiles", "example");
   const context = profileRoot => ({
-    extensionUri: { fsPath: path.join(extensions, `${id}-${control.version}`) },
+    extensionUri: { fsPath: path.join(extensions, `${id}-${loaded}`) },
     globalStorageUri: { fsPath: path.join(profileRoot, "globalStorage", id) },
   });
   const entry = version => ({ identifier: { id }, version, relativeLocation: `${id}-${version}` });
@@ -41,7 +42,7 @@ async function profileFixture(root) {
     { publisher: control.publisher, name: control.name, version, ...overrides });
   const registry = (directory, entries) => writeJson(path.join(directory, "extensions.json"), entries);
   await fs.mkdir(context(user).globalStorageUri.fsPath, { recursive: true });
-  await manifest(control.version);
+  await manifest(loaded);
   return { extensions, user, profile, context, entry, manifest, registry };
 }
 
@@ -83,6 +84,9 @@ test("the selected Decision VSIX requires an exact registration and matching pac
     [{ ...selected, relativeLocation: "../extensions/" + selected.relativeLocation }],
     [{ ...selected, relativeLocation: f.entry(control.version).relativeLocation }],
     [{ ...selected, location: { fsPath: path.join(root, "unrelated") } }],
+    [{ ...selected, location: { path: path.join(root, "unrelated"), fsPath: selected.location.fsPath } }],
+    [{ ...selected, location: { scheme: "https", path: selected.location.fsPath } }],
+    [selected, { ...selected, identifier: { id: selected.identifier.id.toUpperCase() } }],
     [selected, f.entry(control.version)]]) {
     await f.registry(f.extensions, entries);
     assert.equal(await registeredControlVersion(context), null, JSON.stringify(entries));
@@ -102,6 +106,8 @@ test("only a newer stable release with one exact digest-bound VSIX is selected",
     value => { value.tag_name = "v0.16.0-beta.1"; }, value => { value.tag_name = "v00.16.0"; },
     value => { value.tag_name = "0.16.0"; },
     value => { value.assets = []; }, value => { value.assets.push(value.assets[0]); },
+    value => { value.repository_id = 999; }, value => { value.assets[0].state = "open"; },
+    value => { value.assets[0].id = Number.MAX_SAFE_INTEGER + 1; }, value => { value.assets[0].id = 0; },
     value => { value.assets[0].digest = null; }, value => { value.assets[0].digest = "sha256:invalid"; },
     value => { value.assets[0].size = 50_000_001; }, value => { value.assets[0].size = -1; },
     value => { value.assets[0].browser_download_url = "https://github.com/another/repo/releases/download/v0.16.0/codex-decision-0.16.0.vsix"; },
@@ -110,6 +116,23 @@ test("only a newer stable release with one exact digest-bound VSIX is selected",
     const metadata = release(); modify(metadata);
     assert.throws(() => releaseCandidate(metadata, "0.15.1"));
   }
+});
+
+test("owner changes and reclaimed owner names cannot select a different release endpoint", async () => {
+  const api = "https://api.github.com/repositories/1389646078/releases";
+  assert.equal(RELEASE_API, api + "/latest");
+  for (const owner of ["PhilippElhaus", "elhaus-tools", null]) {
+    const metadata = release(), asset = metadata.assets[0];
+    if (owner) asset.browser_download_url = asset.browser_download_url.replace("PhilippElhaus", owner);
+    else delete asset.browser_download_url;
+    assert.equal(releaseCandidate(metadata, "0.15.1").url, api + "/assets/76");
+  }
+  const calls = [];
+  for (const url of [release().assets[0].browser_download_url, "https://api.github.com/repositories/2/releases/assets/76",
+    "https://release-assets.githubusercontent.com/file", api + "/assets/76?owner=old", api + "/assets/0"]) {
+    await assert.rejects(requestBytes(url, { asset: true, maxBytes: 100, get: transport({}, calls) }), /outside/);
+  }
+  assert.deepEqual(calls, []);
 });
 
 function transport(routes, calls = []) {
@@ -136,7 +159,7 @@ test("HTTPS transport follows only bounded official release-asset redirects", as
   const target = "https://release-assets.githubusercontent.com/github-production-release-asset/123/file?signature=public";
   const calls = [];
   const get = transport({ [candidate.url]: { status: 302, headers: { location: target } }, [target]: { body: vsix } }, calls);
-  assert.deepEqual(await requestBytes(candidate.url, { asset: true, maxBytes: 100, get }), vsix);
+  assert.deepEqual(await requestBytes(candidate.url, { asset: true, maxBytes: vsix.length, get }), vsix);
   assert.deepEqual(calls, [candidate.url, target]);
   for (const location of ["http://release-assets.githubusercontent.com/file", "https://release-assets.githubusercontent.com.evil.test/file",
     "https://user:secret@release-assets.githubusercontent.com/file", "https://github.com/another/repo/file", "https://release-assets.githubusercontent.com:444/file"]) {
@@ -148,7 +171,12 @@ test("HTTPS transport follows only bounded official release-asset redirects", as
   await assert.rejects(requestBytes(RELEASE_API, { maxBytes: 100,
     get: transport({ [RELEASE_API]: { status: 302, headers: { location: target } } }) }), /outside its release download hosts/);
   await assert.rejects(requestBytes(candidate.url, { asset: true, maxBytes: 100,
-    get: transport({ [candidate.url]: { status: 302, headers: { location: candidate.url } } }) }), /redirect limit/);
+    get: transport({ [candidate.url]: { status: 302, headers: { location: candidate.url } } }) }), /outside/);
+  const loop = { status: 302, headers: { location: target } };
+  await assert.rejects(requestBytes(candidate.url, { asset: true, maxBytes: 100,
+    get: transport({ [candidate.url]: loop, [target]: loop }) }), /redirect limit/);
+  await assert.rejects(requestBytes(candidate.url, { asset: true, maxBytes: 100,
+    get: transport({ [candidate.url]: { headers: { "content-length": "9" }, body: "short" } }) }), /interrupted/);
 });
 
 test("HTTPS transport bounds bodies, wall-clock time, HTTP failures, and cancellation", async () => {
@@ -170,7 +198,9 @@ test("HTTPS transport bounds bodies, wall-clock time, HTTP failures, and cancell
 
 test("downloads verify digest and exact size before creating a private temporary VSIX", async () => fixture(async root => {
   const candidate = releaseCandidate(release(), "0.15.1");
-  for (const bytes of [Buffer.from(vsix.toString().replace("verified", "tampered")), vsix.subarray(0, -1)]) {
+  const tampered = Buffer.from(vsix);
+  tampered[3] ^= 1;
+  for (const bytes of [tampered, vsix.subarray(0, -1)]) {
     await assert.rejects(downloadRelease(candidate, { tempRoot: root, request: async () => bytes }), /SHA-256 digest and size/);
     assert.deepEqual(await fs.readdir(root), []);
   }
@@ -182,6 +212,21 @@ test("downloads verify digest and exact size before creating a private temporary
   if (process.platform !== "win32") assert.equal((await fs.stat(download.filename)).mode & 0o777, 0o600);
   await download.cleanup();
   assert.deepEqual(await fs.readdir(root), []);
+}));
+
+test("even a matching digest cannot authorize a different or ambiguous VSIX identity", async () => fixture(async root => {
+  const candidate = releaseCandidate(release(), "0.15.1");
+  const inconsistent = Buffer.from(vsix);
+  inconsistent[30] ^= 1;
+  for (const bytes of [archive({ publisher: "elsewhere" }), archive({ version: "0.15.0" }),
+    archive({ control: { publisher: "someone" } }), archive({ control: { name: "unrelated" } }),
+    archive({ control: { codexDecisionHookVersion: "0.15.0" } }), archive({ plugin: { name: "other" } }),
+    archive({ extra: [["extension/PACKAGE.json", "{}"]] }), archive({ extra: [["../file", "other"]] }),
+    archive({ control: { padding: "x".repeat(256_000) } }), inconsistent, vsix.subarray(0, -1)]) {
+    const changed = { ...candidate, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+    await assert.rejects(downloadRelease(changed, { tempRoot: root, request: async () => bytes }), /invalid publisher/);
+    assert.deepEqual(await fs.readdir(root), []);
+  }
 }));
 
 test("temporary paths reject drive D and links, and cleanup preserves unknown content", async () => fixture(async root => {
@@ -223,8 +268,10 @@ function activation(options = {}) {
   };
   const cleanup = [];
   const updater = activateUpdates(vscode, context, { delayMs: 60_000, currentVersion: "0.15.1",
+    installedControlVersion: async () => calls.some(([cmd]) => cmd === "workbench.extensions.installExtension") ? "0.16.0" : "0.15.1",
     request: async () => Buffer.from(JSON.stringify(release())),
-    download: async () => ({ filename: "/synthetic/codex-decision-0.16.0.vsix", cleanup: async () => cleanup.push(true) }), ...options });
+    download: async () => ({ filename: "/synthetic/codex-decision-0.16.0.vsix", verify: async () => () => {},
+      cleanup: async () => cleanup.push(true) }), ...options });
   return { updater, context, vscode, commands, calls, notifications, log, values, config, cleanup,
     changeConfig() { configListener({ affectsConfiguration: name => name === "codexDecision.autoUpdate" }); },
     dispose() { for (const item of context.subscriptions.reverse()) item.dispose(); } };
@@ -244,6 +291,132 @@ test("automatic updates use the VSIX URI and offer reload without blocking or re
   } finally { setup.dispose(); }
 });
 
+// Exercise the real registry, archive verifier and temporary file guards.
+// Only GitHub and the VS Code install command are synthetic.
+async function profileUpdate(root, { named = false, during, after, swap } = {}) {
+  const f = await profileFixture(root, "1.0.0");
+  const registry = named ? f.profile : f.extensions;
+  const select = async version => {
+    await f.manifest(version);
+    await f.registry(registry, [f.entry(version)]);
+  };
+  await select("1.0.0");
+  const bytes = archive({ version: "1.1.0" }), metadata = release("1.1.0");
+  Object.assign(metadata.assets[0], { size: bytes.length, digest: "sha256:" + createHash("sha256").update(bytes).digest("hex") });
+  let requests = 0, downloads = 0, filename;
+  const setup = activation({ currentVersion: "1.0.0", installedControlVersion: undefined, tempRoot: root,
+    request: async url => {
+      requests++;
+      if (url === RELEASE_API) return Buffer.from(JSON.stringify(metadata));
+      downloads++;
+      await during?.(select, f, registry);
+      return bytes;
+    },
+    download: async (...args) => {
+      const file = await downloadRelease(...args);
+      filename = file.filename;
+      await swap?.(file.filename, bytes);
+      return file;
+    } });
+  Object.assign(setup.context, f.context(named ? f.profile : f.user));
+  setup.vscode.extensions = { getExtension: () => ({ packageJSON: { version: "1.0.0" } }) };
+  setup.vscode.commands.executeCommand = async (command, uri) => {
+    setup.calls.push([command, uri]);
+    assert.deepEqual(await fs.readFile(uri.fsPath), bytes);
+    await after?.(select, f, registry);
+  };
+  return { ...setup, select, f, registry, counts: () => [requests, downloads, setup.calls.length], file: () => filename };
+}
+
+test("a stale window never downgrades the active default or named profile", async () => {
+  for (const named of [false, true]) for (const peer of ["before", "during"]) await fixture(async root => {
+    const setup = await profileUpdate(root, { named, during: select => select("1.2.0") });
+    try {
+      if (peer === "before") await setup.select("1.2.0");
+      assert.deepEqual(await setup.updater.check(), { status: "current", version: "1.2.0" });
+      assert.deepEqual(setup.counts(), peer === "before" ? [1, 0, 0] : [2, 1, 0]);
+      if (setup.file()) await assert.rejects(fs.stat(setup.file()), { code: "ENOENT" });
+    } finally { setup.dispose(); }
+  });
+});
+
+test("unknown selection blocks lookup and a registration lost during download blocks install", async () => {
+  for (const missing of ["before", "during"]) await fixture(async root => {
+    const setup = await profileUpdate(root, { during: (_, f, registry) => f.registry(registry, []) });
+    try {
+      if (missing === "before") await setup.f.registry(setup.registry, [setup.f.entry("1.0.0"), setup.f.entry("1.2.0")]);
+      assert.equal((await setup.updater.check()).status, "failed");
+      assert.deepEqual(setup.counts(), missing === "before" ? [0, 0, 0] : [2, 1, 0]);
+    } finally { setup.dispose(); }
+  });
+});
+
+test("install success requires the selected matching manifest after the command resolves", async () => {
+  for (const installed of ["1.0.0", "1.1.0", "1.2.0", "mismatch"]) await fixture(async root => {
+    const setup = await profileUpdate(root, { named: true, after: async (select, f) => {
+      if (installed !== "mismatch") return select(installed);
+      await select("1.1.0");
+      await f.manifest("1.1.0", { publisher: "other" });
+    } });
+    try {
+      assert.equal((await setup.updater.check()).status, installed === "1.1.0" ? "installed" : "failed");
+      assert.deepEqual(setup.counts(), [2, 1, 1]);
+      assert.equal(setup.notifications.length, Number(installed === "1.1.0"));
+      await assert.rejects(fs.stat(setup.file()), { code: "ENOENT" });
+    } finally { setup.dispose(); }
+  });
+});
+
+test("a replaced, truncated or modified verified VSIX never reaches the install command", async () => {
+  for (const swap of [
+    async (file, bytes) => fs.writeFile(file, Buffer.alloc(bytes.length)),
+    async file => fs.truncate(file, 1),
+    async (file, bytes) => { await fs.rename(file, file + ".moved"); await fs.writeFile(file, bytes); },
+  ]) await fixture(async root => {
+    const setup = await profileUpdate(root, { swap });
+    try {
+      assert.equal((await setup.updater.check()).status, "failed");
+      assert.deepEqual(setup.counts(), [2, 1, 0]);
+      assert.ok((await fs.lstat(setup.file())).isFile(), "keep unverified files");
+    } finally { setup.dispose(); }
+  });
+});
+
+test("the last install boundary rejects an identical replacement after the digest check", async () => fixture(async root => {
+  const setup = await profileUpdate(root);
+  const native = require("node:fs");
+  let replaced = false;
+  setup.vscode.Uri.file = file => {
+    native.renameSync(file, file + ".moved");
+    native.copyFileSync(file + ".moved", file);
+    replaced = true;
+    return { scheme: "file", fsPath: file };
+  };
+  try {
+    assert.equal((await setup.updater.check()).status, "failed");
+    assert.equal(replaced, true);
+    assert.deepEqual(setup.counts(), [2, 1, 0]);
+  } finally { setup.dispose(); }
+}));
+
+test("a registry replaced while opening its selected manifest cannot authorize an installation", async t => fixture(async root => {
+  const setup = await profileUpdate(root);
+  const open = fs.open;
+  let changed = false;
+  const hook = t.mock.method(fs, "open", async (file, ...args) => {
+    if (!changed && path.basename(file) === "package.json") {
+      changed = true;
+      await setup.select("1.2.0");
+    }
+    return open(file, ...args);
+  });
+  try {
+    assert.equal((await setup.updater.check()).status, "failed");
+    assert.equal(changed, true);
+    assert.deepEqual(setup.counts(), [0, 0, 0]);
+  } finally { hook.mock.restore(); setup.dispose(); }
+}));
+
 test("an externally selected VSIX prevents duplicate downloads and downgrades", async () => {
   for (const external of ["0.16.0", "0.17.0"]) {
     let downloads = 0;
@@ -259,12 +432,12 @@ test("an externally selected VSIX prevents duplicate downloads and downgrades", 
 
 test("the updater rechecks external selection after downloading and cleans up a superseded VSIX", async () => {
   for (const external of ["0.16.0", "0.17.0"]) {
-    let selected = null, downloads = 0, cleanups = 0;
+    let selected = "0.15.1", downloads = 0, cleanups = 0;
     const setup = activation({ installedControlVersion: async () => selected,
       download: async () => {
         downloads++;
         selected = external;
-        return { filename: "/synthetic/codex-decision-0.16.0.vsix", cleanup: async () => { cleanups++; } };
+        return { filename: "/synthetic/codex-decision-0.16.0.vsix", verify: async () => () => {}, cleanup: async () => { cleanups++; } };
       } });
     try {
       assert.deepEqual(await setup.updater.check(), { status: "current", version: external });
@@ -294,6 +467,7 @@ test("automatic checks respect production mode, settings, and daily cadence; man
   dev.dispose();
   const context = { ...dev.context, extensionMode: 2, subscriptions: [] };
   const updater = activateUpdates(dev.vscode, context, { delayMs: 60_000, currentVersion: "0.15.1",
+    installedControlVersion: async () => "0.15.1",
     request: async () => Buffer.from(JSON.stringify(release("0.15.1"))) });
   try {
     assert.equal((await updater.check()).status, "skipped");
@@ -420,7 +594,7 @@ test("concurrent commands share one check and reload runs only after the user's 
 test("an immediate reload selection waits until the update's temporary cleanup completes", async () => {
   let finishCleanup, cleanupStarted;
   const cleaning = new Promise(resolve => { cleanupStarted = resolve; });
-  const setup = activation({ download: async () => ({ filename: "/synthetic/update.vsix", cleanup: async () => {
+  const setup = activation({ download: async () => ({ filename: "/synthetic/update.vsix", verify: async () => () => {}, cleanup: async () => {
     cleanupStarted();
     await new Promise(resolve => { finishCleanup = resolve; });
   } }) });
